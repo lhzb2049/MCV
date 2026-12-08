@@ -3072,6 +3072,22 @@ class TestGrillBridge(unittest.TestCase):
         shutil.rmtree(ROOT / "memory" / "grill", ignore_errors=True)
 
 
+class TestTokenBench(unittest.TestCase):
+    """token 基准脚本：mock 通路可跑、结果可解析（真实基准需 Key，不在测试里跑）。"""
+
+    def test_mock_benchmark_runs(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        proc = subprocess.run(
+            [sys.executable, "scripts/token_bench.py", "--label", "t", "--provider", "mock",
+             "--out", str(tmp)],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads((tmp / "t.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["total"]["tasks"], 3)
+        self.assertEqual(len(data["rows"]), 3)
+
+
 class TestStdlibDeepSeekAdapter(unittest.TestCase):
     """provider=openai 的 HTTP 契约：标准库实现，不依赖 openai SDK。"""
 
