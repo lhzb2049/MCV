@@ -492,6 +492,7 @@ class Orchestrator:
                 successful_sop=self._build_sop(plan, reports),
                 metadata={
                     "plan": plan.to_dict(),
+                    "provider": self.provider,
                     "calls": [call for call in self._skill_calls if call.get("ok")],
                     "skills": sorted({str(call.get("skill")) for call in self._skill_calls if call.get("ok")}),
                 },
@@ -618,6 +619,14 @@ class Orchestrator:
         meta = match.get("meta") or {}
         calls = [call for call in (meta.get("calls") or []) if call.get("skill")]
         if not calls:
+            return None
+        # 极速通道只复用同一 provider 的经验：mock 结果绝不能当成真实模型答案复放，
+        # 旧条目没有 provider 字段时只允许 mock（测试/离线）复用，宿主/真实模型一律回退到正常编排。
+        stored_provider = str(meta.get("provider") or "")
+        if stored_provider:
+            if stored_provider != self.provider:
+                return None
+        elif self.provider != "mock":
             return None
 
         started = time.time()

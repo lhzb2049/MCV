@@ -18,11 +18,12 @@
 | 辩论不再空转 | `core/orchestrator.py`、`docs/DSH_INTEGRATION.md` | 否认漏洞（“不构成/未发现”）不升级；全部步骤被 HITL 拦下时不发起人类裁决 |
 | 交接路径同源 | `core/handoff.py`、`core/orchestrator.py`、`core/main.py` | 交接文件跟随 `settings.paths.memory`，不再硬编码仓库 `memory/`；测试/冒烟不再覆盖真实交接 |
 | 冒烟隔离 | `dsh-plugin/test/tool_smoke.mjs` | smoke 先复制代码到临时目录再跑，避免污染真实经验库/委派台账/交接 |
+| 通道同源校验 | `core/orchestrator.py`、`core/delegation.py` | 经验 metadata 记 `provider`；mock 经验不再被真实模型任务复放 |
 | 文档 | `README.md`、`docs/VERIFY.md` | 新命令、测试计数、钩子/CI 说明 |
 
 ## 证据（真实命令输出）
 
-- `bash scripts/verify.sh`：`Ran 186 tests ... OK`；插件冒烟 `all plugin smoke checks passed`（51 项）；文档检查通过（测试数量 185）。
+- `bash scripts/verify.sh`：`Ran 188 tests ... OK`；插件冒烟 `all plugin smoke checks passed`（51 项）；文档检查通过（测试数量 185）。
 - 初始基线提交：`06570ad`（82 个文件，运行产物已排除）。
 - 真实任务 1（系统信息，`provider=host`）：`token: prompt=12084 completion=3269 cache_hit=7680（0.6356）`，预算 15353/20000，审查 pass，经验库 id=31。
 - 真实任务 2（审查 `skills/send_email.py`，`provider=host`）：`token: prompt=18777 completion=6330 cache_hit=12416（0.6612）`，审查 pass，经验库 id=32；修复前同一任务因 HITL 误判 + 安全辩论挂起（exit 7）。

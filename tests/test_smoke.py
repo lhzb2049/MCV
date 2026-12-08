@@ -1273,6 +1273,34 @@ class TestMemoryBypass(unittest.TestCase):
         self.assertIn("极速通道", second.final_answer)
 
 
+    def test_bypass_skips_mock_experience_for_host(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator = Orchestrator(
+            repo_root=ROOT, settings_path=_write_settings(tmp), provider="mock", verbose=False
+        )
+        orchestrator.memory.save_experience(
+            "获取本地系统信息",
+            "sop",
+            metadata={"provider": "mock", "calls": [{"skill": "system_info", "params": {}}]},
+        )
+        orchestrator.provider = "host"  # 宿主真实模型绝不能复放 mock 答案
+        self.assertIsNone(orchestrator._try_bypass("获取本地系统信息"))
+
+    def test_bypass_allows_same_provider(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator = Orchestrator(
+            repo_root=ROOT, settings_path=_write_settings(tmp), provider="mock", verbose=False
+        )
+        orchestrator.memory.save_experience(
+            "获取本地系统信息",
+            "sop",
+            metadata={"provider": "mock", "calls": [{"skill": "system_info", "params": {}}]},
+        )
+        result = orchestrator._try_bypass("获取本地系统信息")
+        self.assertIsNotNone(result)
+        self.assertTrue(result.stats.get("bypass"))
+
+
 class TestDebate(unittest.TestCase):
     def test_three_round_debate_then_arbitration(self) -> None:
         tmp = Path(tempfile.mkdtemp())

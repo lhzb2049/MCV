@@ -556,6 +556,7 @@ Critic 与 Worker 结论冲突（如 Worker 说没问题、Critic 报安全风�
 
 - 复放失败自动回退常规 Planner（事件 `bypass_fallback`）；
 - HITL、预算、沙箱在执行时照常生效；
+- **只复用同一 provider 的经验**：mock 结果不会被真实模型任务复放；旧条目缺 `provider` 时只有 mock 允许复用；
 - 阈值与开关：`config/settings.json → memory.bypass`。
 
 ### 12. 主动学习闭环（`core/learner.py` + `skills/github_explorer.py`）
@@ -639,7 +640,7 @@ python -m core.main --provider openai "获取本地系统信息并生成一句�
 python -m unittest discover -s tests -v
 ```
 
-**186 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
+**188 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
 
 - 技能检索 / 两级渲染 / 未知技能纠正；
 - 按需加载闭环（首轮无详情、次轮有详情）；

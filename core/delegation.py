@@ -224,6 +224,7 @@ class Delegation:
                 successful_sop=self.orch._build_sop(plan, reports),
                 metadata={
                     "delegation": session_id,
+                    "provider": self.orch.provider,
                     "plan": plan.to_dict(),
                     "reports": [report.to_dict() for report in reports],
                     "calls": replay_calls,
