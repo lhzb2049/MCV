@@ -6,9 +6,26 @@
  */
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { apply, __testResumeValidate } from '../index.js'
 
-const projectDir = new URL('../../', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+// 冒烟必须隔离：复制仓库代码到临时目录，避免污染真实经验库/交接/委派台账。
+const repoDir = fileURLToPath(new URL('../../', import.meta.url))
+const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'moss-smoke-'))
+for (const name of ['core', 'skills', 'config', 'agents', 'adapters']) {
+  fs.cpSync(path.join(repoDir, name), path.join(projectDir, name), { recursive: true })
+}
+fs.mkdirSync(path.join(projectDir, 'memory'), { recursive: true })
+fs.copyFileSync(path.join(repoDir, 'memory', 'README.md'), path.join(projectDir, 'memory', 'README.md'))
+process.on('exit', () => {
+  try {
+    fs.rmSync(projectDir, { recursive: true, force: true })
+  } catch {
+    /* Windows 偶发占用忽略 */
+  }
+})
 
 function makeCtx(services = {}) {
   const registered = []
@@ -197,5 +214,5 @@ const resumeOk = __testResumeValidate({
 assert(resumeOk.sessionId === 'dlg-20261208-102758-961595', '合法续跑请求通过校验')
 assert(resumeOk.reports.includes('S1'), '规范化 reports JSON')
 
-fs.rmSync(new URL('../../memory/grill', import.meta.url), { recursive: true, force: true })
+fs.rmSync(path.join(projectDir, 'memory', 'grill'), { recursive: true, force: true })
 console.log('\nall plugin smoke checks passed')

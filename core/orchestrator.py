@@ -158,6 +158,9 @@ class Orchestrator:
         # ---- 记忆库：SQLite + 去重 + 启动静默 GC
         paths = self.settings.get("paths", {})
         memory_cfg = self.settings.get("memory") or {}
+        memory_dir = self.root / str(paths.get("memory") or "memory")
+        self.memory_dir = memory_dir
+        self.handoff_path = memory_dir / "handoff.md"
         db_rel = paths.get("experience_db") or "memory/experience.sqlite3"
         self.memory = MemoryStore(
             self.root / str(db_rel),
@@ -317,7 +320,7 @@ class Orchestrator:
         try:
             from core.handoff import HandoffStore
 
-            note = HandoffStore(self.root).read()
+            note = HandoffStore(self.root, path=self.handoff_path).read()
             if note:
                 recon["handoff"] = [note[:600]]
         except Exception:
@@ -576,7 +579,7 @@ class Orchestrator:
         try:
             from core.handoff import HandoffStore
 
-            store = HandoffStore(self.root)
+            store = HandoffStore(self.root, path=self.handoff_path)
             if store.read():
                 return
             review = self.stats.get("review") or {}

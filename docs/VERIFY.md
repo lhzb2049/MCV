@@ -22,7 +22,7 @@ bash scripts/verify.sh
 
 ```
 == 1/3 Python 单元测试 ==
-Ran 185 tests in 6.0s
+Ran 186 tests in 6.0s
 OK
 == 2/3 dsh 插件冒烟（Node） ==
 ...
@@ -35,7 +35,7 @@ doc check passed: ...
 也可以分开跑：
 
 ```bash
-python -m unittest discover -s tests -v      # 185 个用例
+python -m unittest discover -s tests -v      # 186 个用例
 node dsh-plugin/test/tool_smoke.mjs          # 51 项 PASS
 python scripts/check_docs.py                 # 链接/代码路径/计数/归档索引
 ```
@@ -49,7 +49,7 @@ git config core.hooksPath .githooks
 钩子就是 `bash scripts/verify.sh`；不想跑时用 `git commit --no-verify`（仅限明确知道风险时）。
 CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scripts/verify.sh`）。
 
-**这 185 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
+**这 186 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
 
 | 测试类 | 验证点 |
 | --- | --- |

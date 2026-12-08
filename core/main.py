@@ -58,6 +58,16 @@ def _memory_path() -> Path:
     return ROOT / rel
 
 
+def _memory_dir() -> Path:
+    rel = "memory"
+    try:
+        data = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
+        rel = str((data.get("paths") or {}).get("memory") or rel)
+    except (OSError, json.JSONDecodeError):
+        pass
+    return ROOT / rel
+
+
 def _delegation_ttl() -> float:
     try:
         data = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
@@ -216,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.handoff or args.handoff_json or args.handoff_write or args.handoff_clear:
         from core.handoff import HandoffStore
 
-        store = HandoffStore(ROOT)
+        store = HandoffStore(ROOT, path=_memory_dir() / "handoff.md")
         if args.handoff_write:
             text = args.handoff_write
             if text.startswith("@"):

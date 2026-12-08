@@ -20,9 +20,15 @@ MAX_BYTES = 4096
 
 
 class HandoffStore:
-    def __init__(self, root: str | Path | None = None, *, max_bytes: int = MAX_BYTES) -> None:
+    def __init__(
+        self,
+        root: str | Path | None = None,
+        *,
+        path: str | Path | None = None,
+        max_bytes: int = MAX_BYTES,
+    ) -> None:
         self.root = Path(root) if root else ROOT
-        self.path = self.root / "memory" / "handoff.md"
+        self.path = Path(path) if path else self.root / "memory" / "handoff.md"
         self.max_bytes = int(max_bytes)
 
     def _split(self, raw: str) -> tuple[dict[str, str], str]:

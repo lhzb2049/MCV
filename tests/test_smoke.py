@@ -2199,8 +2199,8 @@ class TestLedgerAndHandoff(unittest.TestCase):
 
     def test_preflight_includes_handoff(self) -> None:
         orchestrator, mini = self._orchestrator()
-        (mini / "memory").mkdir(parents=True, exist_ok=True)
-        (mini / "memory" / "handoff.md").write_text("当前进度：接线完成", encoding="utf-8")
+        orchestrator.handoff_path.parent.mkdir(parents=True, exist_ok=True)
+        orchestrator.handoff_path.write_text("当前进度：接线完成", encoding="utf-8")
         recon = orchestrator._preflight("获取本地系统信息")
         self.assertTrue(recon["handoff"])
         self.assertIn("当前交接（L1）", orchestrator._preflight_text(recon))
@@ -2467,10 +2467,16 @@ class TestAutoHandoff(unittest.TestCase):
         return Orchestrator(repo_root=mini, settings_path=settings, provider="mock",
                             auto_hitl="deny", verbose=False), mini
 
+    def test_handoff_follows_settings_memory_dir(self) -> None:
+        """交接与经验库同源：settings.paths.memory 指到哪，handoff.md 就写到哪（测试不污染真实仓库）。"""
+        orchestrator, _ = self._orch()
+        expected = Path(orchestrator.settings["paths"]["memory"]) / "handoff.md"
+        self.assertEqual(orchestrator.handoff_path, expected)
+
     def test_writes_when_missing(self) -> None:
         orchestrator, mini = self._orch()
         orchestrator.run("获取本地系统信息")
-        handoff = (mini / "memory" / "handoff.md")
+        handoff = orchestrator.handoff_path
         self.assertTrue(handoff.exists())
         text = handoff.read_text(encoding="utf-8")
         self.assertIn("进度：", text)
@@ -2478,8 +2484,8 @@ class TestAutoHandoff(unittest.TestCase):
 
     def test_does_not_clobber_human_note(self) -> None:
         orchestrator, mini = self._orch()
-        (mini / "memory").mkdir(parents=True, exist_ok=True)
-        path = mini / "memory" / "handoff.md"
+        orchestrator.handoff_path.parent.mkdir(parents=True, exist_ok=True)
+        path = orchestrator.handoff_path
         path.write_text("人工交接：不要覆盖", encoding="utf-8")
         orchestrator.run("获取本地系统信息")
         self.assertIn("人工交接", path.read_text(encoding="utf-8"))
@@ -2488,7 +2494,7 @@ class TestAutoHandoff(unittest.TestCase):
         orchestrator, mini = self._orch()
         orchestrator.settings["handoff"] = {"auto_write": False}
         orchestrator.run("获取本地系统信息")
-        self.assertFalse((mini / "memory" / "handoff.md").exists())
+        self.assertFalse(orchestrator.handoff_path.exists())
 
 
 class TestUsageTelemetry(unittest.TestCase):
