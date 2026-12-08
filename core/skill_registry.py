@@ -110,12 +110,15 @@ class SkillRegistry:
 
     # ------------------------------------------------------------------ 渲染
     def catalog_text(self) -> str:
+        # token 优化：title 与 summary 在注册表里高度重叠（title 是 summary 的前缀式改写），
+        # 目录阶段两者都发属于重复；这里只发 summary，title 留给详情包（按需加载时才给）。
         lines = [
             "[技能目录] 下面只有技能名与一句话说明。需要完整调用协议时，"
             "在回复中单独输出 `[Load_Skill: <技能名>]`，系统会把详情包追加给你。"
         ]
         for skill in self._skills.values():
-            lines.append(f"- {skill['name']}: {skill.get('title', '')} —— {skill.get('summary', '')}")
+            summary = str(skill.get("summary") or skill.get("title") or "").strip()
+            lines.append(f"- {skill['name']}: {summary}")
         return "\n".join(lines)
 
     def detail_text(self, name: str) -> str:
