@@ -131,6 +131,7 @@ MOSS 只做「拆解 / 审查 / 记忆」，执行交给 dsh 原生派生的子 
 | 八、负样本验收 | [tests/test_negative.py](tests/test_negative.py) | 9 条“已知坏输入必须红”：伪造审批、路径穿越、超预算、非法会话、超大结果等 |
 | 九、开工前情报 | [core/orchestrator.py](core/orchestrator.py)、[core/skill_registry.py](core/skill_registry.py) | 拆解前先查可用技能（中文 2-gram 检索）、MisakaNet 教训与 L1 交接；历史经验统一由 MessageBus 注入（不再重复） |
 | 十、宿主 LLM 后端 | [core/host_llm.py](core/host_llm.py)、[dsh-plugin/index.js](dsh-plugin/index.js) | `provider="host"` 把每次模型调用经 `llm_request` 转发给 dsh `ctx.llm.stream`，复用会话真实 DeepSeek；token/缓存命中来自宿主 usage，无需 MOSS API Key |
+| 十二、human_task 派活给人 | [core/delegation.py](core/delegation.py)、[dsh-plugin/index.js](dsh-plugin/index.js) | planner 可输出 `type=human_task`；桥 `--human-tasks/--human-reply`、工具 `moss_human`；AI 通道代答直接拒绝，人类结论只来自回填 |
 | 十一、Agent Teams 混合流程（可选） | [docs/DSH_INTEGRATION.md](docs/DSH_INTEGRATION.md) §3.16 | 用 DSH 团队任务板做协调与可视化：step → team task（自领 + 依赖 + 写作用域），结果仍回填 `delegate_results`；MOSS 台账是唯一事实源，不双写状态 |
 
 ## 目录结构
@@ -209,7 +210,7 @@ MOSS-Lite/
 │   ├── models.json           # 模型池（fast/balanced/deep）+ 真实 api_model
 │   └── settings.json         # provider / critic / HITL / 记忆 / Meta-Agent 开关
 ├── scripts/verify.sh         # 一键自检（单测 + 插件冒烟）
-├── tests/test_smoke.py       # 219 个主测试
+├── tests/test_smoke.py       # 222 个主测试
 ├── tests/test_negative.py    # 9 条负样本验收
 ├── requirements.txt          # 运行时零依赖（可选扩展见文件注释）
 └── README.md
@@ -664,7 +665,7 @@ python -m core.main --provider openai "获取本地系统信息并生成一句�
 python -m unittest discover -s tests -v
 ```
 
-**228 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
+**231 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
 
 - 技能检索 / 两级渲染 / 未知技能纠正；
 - 按需加载闭环（首轮无详情、次轮有详情）；

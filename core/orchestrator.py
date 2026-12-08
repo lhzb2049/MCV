@@ -377,6 +377,8 @@ class Orchestrator:
             if not isinstance(raw, dict):
                 continue
             title = str(raw.get("title") or raw.get("task") or f"子任务 {idx + 1}")
+            raw_type = str(raw.get("type") or "agent_task").strip()
+            step_type = raw_type if raw_type in {"agent_task", "human_task"} else "agent_task"
             steps.append(
                 Step(
                     id=str(raw.get("id") or f"S{idx + 1}"),
@@ -384,6 +386,7 @@ class Orchestrator:
                     instruction=str(raw.get("instruction") or raw.get("task") or title),
                     complexity=max(0.0, min(1.0, float(raw.get("complexity", 0.3) or 0.3))),
                     depends_on=[str(d) for d in (raw.get("depends_on") or [])],
+                    type=step_type,
                 )
             )
         if not steps:

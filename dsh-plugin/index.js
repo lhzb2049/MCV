@@ -764,6 +764,82 @@ async function resumeDelegation(cfg, sessionId, reportsJson) {
 }
 
 /** L1 交接：读 / 写（≤4KB）/ 清空。 */
+function humanTaskTool(cfg) {
+  return {
+    name: 'moss_human',
+    description:
+      'List pending human_task steps of a MOSS delegation session, or submit a human reply (task_complete: ... / task_blocked: ...). human_task steps must be answered by the human — never by an AI subagent.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'reply'], description: 'list: 列出待人类回填的步骤；reply: 提交人类回填。' },
+        session_id: { type: 'string', description: 'Delegation session id (dlg-...).' },
+        step_id: { type: 'string', description: 'human_task 步骤 id（reply 必填）。' },
+        text: {
+          type: 'string',
+          description: '人类回填文本：task_complete: <结果描述> 或 task_blocked: <原因>（reply 必填）。',
+        },
+      },
+      required: ['action', 'session_id'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        required: ['ok', 'summary'],
+        properties: {
+          ok: { type: 'boolean' },
+          summary: { type: 'string' },
+          count: { type: 'number' },
+          items: { type: 'array' },
+          step_id: { type: 'string' },
+          kind: { type: 'string' },
+          error: { type: 'string' },
+        },
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: value?.summary || 'moss_human' }]
+      },
+    },
+    async execute(args) {
+      const action = String(args?.action || 'list').trim()
+      const session = String(args?.session_id || '').trim()
+      if (!session) throw new Error('moss_human: session_id 不能为空')
+      const bridgeArgs = ['--project-dir', cfg.projectDir, '--human-task-session', session]
+      if (action === 'list') {
+        bridgeArgs.push('--human-tasks')
+      } else if (action === 'reply') {
+        const step = String(args?.step_id || '').trim()
+        const text = String(args?.text || '').trim()
+        if (!step || !text) throw new Error('moss_human: reply 需要 step_id 与 text')
+        bridgeArgs.push('--human-reply', '--human-step', step, '--human-text', text)
+      } else {
+        throw new Error(`moss_human: 未知 action ${action}`)
+      }
+      const result = await runPythonModule('core.dsh_bridge', bridgeArgs, cfg, undefined, 30000)
+      const events = String(result.stdout || '')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          try {
+            return JSON.parse(line)
+          } catch {
+            return null
+          }
+        })
+        .filter(Boolean)
+      const event = events.find((item) => ['human_tasks', 'human_task_reply', 'error'].includes(item.type)) || {}
+      if (event.type === 'error') {
+        return { ok: false, summary: String(event.detail || 'human 操作失败'), error: String(event.error || '') }
+      }
+      if (event.type === 'human_tasks') {
+        return { ok: true, summary: `待人类回填 ${event.count ?? 0} 步`, count: event.count ?? 0, items: event.items || [] }
+      }
+      return { ok: true, summary: `已记录人类回填（${event.kind || 'unknown'}）`, step_id: event.step_id, kind: event.kind }
+    },
+  }
+}
+
 function handoffTool(cfg) {
   return {
     name: 'moss_handoff',
@@ -963,6 +1039,7 @@ export function apply(ctx, config) {
   ctx.tools.register(mossTool(cfg, approval, llm, defaultModel))
   ctx.tools.register(delegationsTool(cfg))
   ctx.tools.register(handoffTool(cfg))
+  ctx.tools.register(humanTaskTool(cfg))
 
   // 供 Web UI / 外部面板消费的只读数据接口（不依赖 client bundle）。
   // webServer 可能晚于本插件就绪：用 ctx.inject 等待服务声明，避免静默丢路由。

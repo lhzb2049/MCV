@@ -127,6 +127,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--delegate-start", default="", help="把委派会话标记为 working（写租约）")
     parser.add_argument("--delegate-session", default="", help="原生派生会话 id")
     parser.add_argument("--delegate-results", default="", help="子 Agent 报告 JSON 或 @file")
+    parser.add_argument("--human-tasks", action="store_true", help="列出会话中待人类回填的 human_task")
+    parser.add_argument("--human-task-session", default="", help="human_task 所属委派会话 id")
+    parser.add_argument("--human-reply", action="store_true", help="提交人类对 human_task 的回填")
+    parser.add_argument("--human-step", default="", help="human_task 步骤 id")
+    parser.add_argument("--human-text", default="", help="回填文本：task_complete: ... / task_blocked: ...")
     return parser
 
 
@@ -165,7 +170,13 @@ def main(argv: list[str] | None = None) -> int:
     learn_keyword = (args.learn or "").strip()
     if not learn_keyword and task.startswith("学习 "):
         learn_keyword = task[3:].strip()
-    if not task and not learn_keyword and not (args.delegate_plan or args.delegate_session or args.delegate_start):
+    if not task and not learn_keyword and not (
+        args.delegate_plan
+        or args.delegate_session
+        or args.delegate_start
+        or args.human_tasks
+        or args.human_reply
+    ):
         emit({"type": "error", "error": "missing_task", "detail": "必须提供任务描述或学习关键词"})
         return 2
 
@@ -198,6 +209,38 @@ def main(argv: list[str] | None = None) -> int:
         if args.provider == "host"
         else None
     )
+
+    if args.human_tasks or args.human_reply:
+        from core.delegation import Delegation as _HumanDelegation
+
+        session = (args.human_task_session or "").strip()
+        if not session:
+            emit({"type": "error", "error": "bad_session", "detail": "必须提供 --human-task-session"})
+            return 2
+        obj = _HumanDelegation.__new__(_HumanDelegation)
+        obj.dir = _delegation_dir(project, args.settings)
+        try:
+            if args.human_tasks:
+                items = obj.human_tasks(session)
+                emit({"type": "human_tasks", "session_id": session, "count": len(items), "items": items})
+                return 0
+            step = (args.human_step or "").strip()
+            text = (args.human_text or "").strip()
+            if not step or not text:
+                emit(
+                    {
+                        "type": "error",
+                        "error": "bad_reply",
+                        "detail": "必须提供 --human-step 与 --human-text（task_complete: ... / task_blocked: ...）",
+                    }
+                )
+                return 2
+            result = obj.submit_human_reply(session, step, text)
+        except (FileNotFoundError, ValueError) as exc:
+            emit({"type": "error", "error": "human_task_failed", "detail": str(exc)})
+            return 1
+        emit({"type": "human_task_reply", **result})
+        return 0
 
     if args.delegations:
         ttl = 24.0

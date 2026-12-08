@@ -2169,7 +2169,8 @@ class TestDelegation(unittest.TestCase):
         from core.delegation import Delegation
 
         orchestrator, mini = self._orchestrator()
-        payload = Delegation(orchestrator).build_plan("获取本地系统信息")
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
         self.assertTrue(payload["session_id"].startswith("dlg-"))
         self.assertGreaterEqual(len(payload["steps"]), 1)
         step = payload["steps"][0]
@@ -2182,7 +2183,65 @@ class TestDelegation(unittest.TestCase):
         self.assertTrue(payload["events"])
         self.assertTrue(payload["lease_until"])
         self.assertIn("skills", payload["preflight"])
-        self.assertTrue((mini / "memory" / "delegation" / f"{payload['session_id']}.json").exists())
+        self.assertTrue((delegation.dir / f"{payload['session_id']}.json").exists())
+
+    def test_plan_parses_human_task_type(self) -> None:
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step
+
+        orchestrator, _ = self._orchestrator()
+        reply = SimpleNamespace(
+            parsed={
+                "type": "plan",
+                "goal": "g",
+                "steps": [
+                    {"id": "S1", "title": "a", "instruction": "i"},
+                    {"id": "S2", "title": "h", "instruction": "do", "type": "human_task"},
+                    {"id": "S3", "title": "x", "instruction": "k", "type": "weird"},
+                ],
+            },
+            text="",
+            pool="fast",
+            model="m",
+        )
+        with mock.patch.object(orchestrator.bus, "call_agent", return_value=reply):
+            plan = orchestrator.plan("g")
+        types = {step.id: step.type for step in plan.steps}
+        self.assertEqual(types["S2"], "human_task")
+        self.assertEqual(types["S3"], "agent_task")  # 非法 type 回退
+        self.assertEqual(types["S1"], "agent_task")
+
+    def test_human_task_dispatch_and_reply(self) -> None:
+        from core.delegation import Delegation
+        from core.types import Plan, Step
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(
+            goal="g",
+            steps=[
+                Step(id="S1", title="a", instruction="i"),
+                Step(id="S2", title="h", instruction="do", type="human_task"),
+            ],
+        )
+        delegation = Delegation(orchestrator)
+        with mock.patch.object(orchestrator, "plan", return_value=plan):
+            payload = delegation.build_plan("g")
+        session = payload["session_id"]
+        by_id = {step["id"]: step for step in payload["steps"]}
+        self.assertEqual(by_id["S2"]["type"], "human_task")
+        self.assertIsNone(by_id["S2"]["model"])
+        self.assertIn("task_complete", by_id["S2"]["dispatch_prompt"])
+
+        tasks = delegation.human_tasks(session)
+        self.assertEqual([item["id"] for item in tasks], ["S2"])
+        with self.assertRaises(ValueError):
+            delegation.complete(session, [{"id": "S2", "status": "ok", "summary": "AI 代答"}])
+
+        delegation.submit_human_reply(session, "S2", "task_complete: 已装好")
+        result = delegation.complete(session, [{"id": "S1", "status": "ok", "summary": "ok", "data": {}}])
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("已装好", result["final_answer"] if "final_answer" in result else str(result))
 
     def test_complete_runs_critic_and_saves_experience(self) -> None:
         from core.delegation import Delegation
@@ -2215,7 +2274,7 @@ class TestDelegation(unittest.TestCase):
         started = delegation.start(payload["session_id"], ttl_hours=1)
         self.assertEqual(started["status"], "working")
         self.assertTrue(started["lease_until"])
-        item = Delegation.ledger(mini)[0]
+        item = Delegation.ledger_dir(delegation.dir)[0]
         self.assertEqual(item["status"], "working")
         self.assertFalse(item["stale"])
         self.assertEqual(item["last_event"]["type"], "working")
@@ -2301,7 +2360,7 @@ class TestLedgerAndHandoff(unittest.TestCase):
         orchestrator, mini = self._orchestrator()
         delegation = Delegation(orchestrator)
         payload = delegation.build_plan("获取本地系统信息")
-        items = Delegation.ledger(mini)
+        items = Delegation.ledger_dir(delegation.dir)
         self.assertEqual(items[0]["status"], "submitted")
         self.assertEqual(items[0]["next_action"], "dispatch")
         self.assertEqual(items[0]["resume_with"]["arguments"]["delegate_session"], payload["session_id"])
@@ -2310,16 +2369,16 @@ class TestLedgerAndHandoff(unittest.TestCase):
             for step in payload["steps"]
         ]
         delegation.complete(payload["session_id"], reports)
-        items = Delegation.ledger(mini)
+        items = Delegation.ledger_dir(delegation.dir)
         self.assertEqual(items[0]["status"], "completed")
 
         # 手动回拨时间，验证 planned 超时变 expired
-        path = mini / "memory" / "delegation" / f"{payload['session_id']}.json"
+        path = delegation.dir / f"{payload['session_id']}.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         data["status"] = "submitted"
         data["created_at"] = "2020-01-01T00:00:00+00:00"
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        self.assertEqual(Delegation.ledger(mini, ttl_hours=24)[0]["status"], "expired")
+        self.assertEqual(Delegation.ledger_dir(delegation.dir, ttl_hours=24)[0]["status"], "expired")
 
     def test_interrupt_then_resume(self) -> None:
         from core.delegation import Delegation
@@ -2992,6 +3051,73 @@ class TestDelegationBridge(unittest.TestCase):
         self.assertIsNotNone(delegation["experience_id"])
         self.assertEqual(delegation["stats"]["steps"], len(plan["steps"]))
         self.assertIn("final", [item["type"] for item in done_events])
+
+
+class TestHumanTaskBridge(unittest.TestCase):
+    """human_task 全链路：planner 解析 type → bridge 列/回填 → complete 合并。"""
+
+    def test_list_reply_and_complete(self) -> None:
+        from core.delegation import Delegation
+        from core.orchestrator import Orchestrator
+        from core.types import Plan, Step
+
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+        orchestrator = Orchestrator(
+            repo_root=ROOT, settings_path=settings, provider="mock", verbose=False, auto_hitl="deny"
+        )
+        plan = Plan(
+            goal="g",
+            steps=[Step(id="S1", title="a", instruction="i"),
+                   Step(id="S2", title="h", instruction="do", type="human_task")],
+        )
+        with mock.patch.object(orchestrator, "plan", return_value=plan):
+            delegation = Delegation(orchestrator)
+            payload = delegation.build_plan("g")
+        session = payload["session_id"]
+        base = [
+            sys.executable, "-m", "core.dsh_bridge",
+            "--provider", "mock", "--hitl", "deny", "--settings", str(settings),
+        ]
+
+        def run(*extra):
+            return subprocess.run(
+                [*base, *extra], cwd=str(ROOT), capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=120,
+            )
+
+        listed = run("--human-tasks", "--human-task-session", session)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        events = [json.loads(line) for line in listed.stdout.splitlines() if line.strip()]
+        human = next(item for item in events if item["type"] == "human_tasks")
+        self.assertEqual(human["count"], 1)
+        self.assertEqual(human["items"][0]["id"], "S2")
+
+        replied = run(
+            "--human-reply", "--human-task-session", session,
+            "--human-step", "S2", "--human-text", "task_complete: 已装好",
+        )
+        self.assertEqual(replied.returncode, 0, replied.stderr)
+        reply_events = [json.loads(line) for line in replied.stdout.splitlines() if line.strip()]
+        reply = next(item for item in reply_events if item["type"] == "human_task_reply")
+        self.assertEqual(reply["kind"], "completed")
+
+        # AI 通道替人类作答必须被拒
+        bad = run(
+            "--delegate-session", session, "--delegate-results",
+            json.dumps([{"id": "S2", "status": "ok", "summary": "AI 代答"}]),
+        )
+        self.assertEqual(bad.returncode, 1)
+
+        done = run(
+            "--delegate-session", session, "--delegate-results",
+            json.dumps([{"id": "S1", "status": "ok", "summary": "ok", "data": {}}]),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done_events = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+        result = next(item for item in done_events if item["type"] == "delegation")
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("已装好", result["final_answer"])
 
 
 class TestGrillBridge(unittest.TestCase):

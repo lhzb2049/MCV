@@ -60,7 +60,11 @@ class Delegation:
 
     def __init__(self, orchestrator: Any) -> None:
         self.orch = orchestrator
-        self.dir = Path(orchestrator.root) / "memory" / "delegation"
+        # 跟随 settings.paths.memory（与交接/学习一致）；拿不到时回退仓库 memory/
+        base = getattr(orchestrator, "memory_dir", None)
+        if base is None:
+            base = Path(orchestrator.root) / "memory"
+        self.dir = Path(base) / "delegation"
 
     # ------------------------------------------------------------------ 计划
     def build_plan(self, task: str) -> dict[str, Any]:

@@ -195,6 +195,19 @@ assert(ledger.ok === true, '读取委派台账')
 assert(typeof ledger.count === 'number', '台账含 count')
 assert(ledger.items.every((item) => typeof item.status === 'string'), '每条台账都有状态')
 
+const humanTool = ctxDelegate.registered.find((tool) => tool.name === 'moss_human')
+assert(Boolean(humanTool), '注册 moss_human 工具')
+const humanList = await humanTool.execute({ action: 'list', session_id: delegatePlan.subagent_plan.session_id })
+assert(humanList.ok === true, '列出 human_task')
+assert(humanList.count === 0, '无人类步骤时 count=0')
+const humanBad = await humanTool.execute({
+  action: 'reply',
+  session_id: delegatePlan.subagent_plan.session_id,
+  step_id: 'S1',
+  text: 'task_complete: x',
+})
+assert(humanBad.ok === false, 'AI 步骤不能用人类回填通道')
+
 const handoffTool = ctxDelegate.registered.find((tool) => tool.name === 'moss_handoff')
 assert(Boolean(handoffTool), '注册 moss_handoff 工具')
 const handoffWrite = await handoffTool.execute({ content: 'smoke：进度 / 下一步 / 卡点' })

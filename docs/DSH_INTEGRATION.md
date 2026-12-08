@@ -376,6 +376,26 @@ DSH 0.2.1 起，根会话可在「模型 / 推理等级」菜单打开**使用�
 description/whenToUse 让模型在“复杂、多步、需独立复核”时才启用 MOSS 委派；
 日常问答只走检索与记忆。重模式流程仍按 §3.13/§3.14，任务板映射见 §3.16。
 
+### 3.18 human_task 全链路（派活给人）
+
+当计划里某步 `type="human_task"`（planner 可输出，非法值回退 `agent_task`）：
+
+```text
+moss(task=..., delegate=true)          # subagent_plan 里该步 model=null、budget=0、assign_to=human
+moss_human(action="list", session_id="dlg-...")
+  → 待回填步骤 + dispatch_prompt + reply_protocol
+moss_human(action="reply", session_id="dlg-...", step_id="S2",
+           text="task_complete: <结果>")   # 或 task_blocked: <原因>
+moss(delegate_session="dlg-...", delegate_results=[...AI 步骤报告...])
+  → complete() 合并人类回填；AI 通道提交 human_task 报告会被直接拒绝
+```
+
+桥层等价命令（`core.dsh_bridge`）：`--human-tasks --human-task-session <id>`、
+`--human-reply --human-task-session <id> --human-step <id> --human-text "<回填>"`。
+
+约束：human_task 步骤只能由人类回填（`submit_human_reply`），不接受 AI 代答；
+人类结论只来自回填文本，不进模型；未回填的会话保持 `input_required` 语义。
+
 ## 4. 配置
 
 bundle 自带 `cordis.patch.yml`：
