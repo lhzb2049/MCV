@@ -11,8 +11,11 @@ MockLLM 仍留在 `core/llm.py`，它不联网、不产生真实 usage，用于�
 
 from __future__ import annotations
 
+import json
 import os
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -143,8 +146,18 @@ class LLMAdapter:
         return payload
 
 
+
+DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
+
+
 class DeepSeekAdapter(LLMAdapter):
-    """DeepSeek（OpenAI 兼容）适配器，记录 prompt cache 命中情况。"""
+    """DeepSeek（OpenAI 兼容）适配器，标准库 urllib 实现，零第三方依赖。
+
+    - 端点：``{base_url}/chat/completions``，默认 ``https://api.deepseek.com/v1``；
+    - 记录 DeepSeek 扩展的 prompt cache 命中/未命中（成本控制核心指标）；
+    - 失败统一抛 ``LLMError``，错误信息不含 API Key；
+    - 同一份代码可指向 vLLM / 自建网关（换 base_url 即可）。
+    """
 
     provider = "deepseek"
 
@@ -157,11 +170,6 @@ class DeepSeekAdapter(LLMAdapter):
         timeout: float = 90.0,
     ) -> None:
         super().__init__()
-        try:
-            from openai import OpenAI
-        except ImportError as exc:  # pragma: no cover - 依赖缺失路径
-            raise LLMError("未安装 openai SDK：pip install -r requirements.txt（或改用 --provider mock）") from exc
-
         key = (
             api_key
             or os.getenv(api_key_env)
@@ -174,8 +182,34 @@ class DeepSeekAdapter(LLMAdapter):
                 f"缺少 API Key：请设置环境变量 {api_key_env}"
                 "（config/settings.json → providers.openai.api_key_env），或改用 --provider mock"
             )
-        self.base_url = base_url
-        self._client = OpenAI(api_key=key, base_url=base_url, timeout=timeout)
+        self.api_key = key
+        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        self.endpoint = self.base_url + "/chat/completions"
+        self.timeout = float(timeout)
+
+    def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(
+            self.endpoint,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+            except OSError:
+                detail = ""
+            raise LLMError(f"模型调用失败（HTTP {exc.code}）：{detail}") from exc
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError) as exc:
+            raise LLMError(f"模型调用失败：{exc}") from exc
 
     def complete(
         self,
@@ -185,22 +219,19 @@ class DeepSeekAdapter(LLMAdapter):
         temperature: float = 0.2,
         max_tokens: int = 1200,
         meta: dict[str, Any] | None = None,
-    ) -> str:  # pragma: no cover - 需要真实网络
-        payload = self._to_payload(messages)
+    ) -> str:
+        payload = {
+            "model": model,
+            "messages": self._to_payload(messages),
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
         started = time.perf_counter()
-        try:
-            resp = self._client.chat.completions.create(
-                model=model,
-                messages=payload,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                stream=False,
-            )
-        except Exception as exc:
-            raise LLMError(f"模型调用失败（model={model}）：{exc}") from exc
+        data = self._post(payload)
         latency = round(time.perf_counter() - started, 3)
 
-        usage = getattr(resp, "usage", None)
+        usage = data.get("usage") or {}
         prompt_tokens = _num(usage, "prompt_tokens")
         completion_tokens = _num(usage, "completion_tokens")
         total_tokens = _num(usage, "total_tokens") or prompt_tokens + completion_tokens
@@ -209,9 +240,7 @@ class DeepSeekAdapter(LLMAdapter):
         cache_hit = _num(usage, "prompt_cache_hit_tokens")
         cache_miss = _num(usage, "prompt_cache_miss_tokens")
         if not cache_hit and not cache_miss:
-            details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else getattr(
-                usage, "prompt_tokens_details", None
-            )
+            details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
             cache_hit = _num(details, "cached_tokens")
             cache_miss = max(0, prompt_tokens - cache_hit)
 
@@ -229,10 +258,8 @@ class DeepSeekAdapter(LLMAdapter):
             )
         )
 
-        choices = getattr(resp, "choices", None) or []
+        choices = data.get("choices") or []
         if not choices:
             return ""
-        message = getattr(choices[0], "message", None)
-        if message is None:
-            return ""
-        return getattr(message, "content", "") or ""
+        message = choices[0].get("message") or {}
+        return str(message.get("content") or "")

@@ -8,3 +8,4 @@
 | 2026-12-08 | 记忆去重/自动交接 + MisakaNet 可评估化 | 完成 | [2026-12-08-memory-and-misakanet.md](2026-12-08-memory-and-misakanet.md) |
 | 2026-12-08 | 初始基线 + usage GC + 真实任务压测 | 完成 | [2026-12-08-daily-baseline-and-gc.md](2026-12-08-daily-baseline-and-gc.md) |
 | 2026-12-08 | Agent Teams 混合流程 | 完成 | [2026-12-08-agent-team-hybrid.md](2026-12-08-agent-team-hybrid.md) |
+| 2026-12-08 | WorkBuddy 评审整改（真实模型/副作用/计数） | 完成 | [2026-12-08-workbuddy-review-fixes.md](2026-12-08-workbuddy-review-fixes.md) |

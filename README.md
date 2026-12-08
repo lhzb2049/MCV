@@ -26,13 +26,13 @@ Phase 3 起，它同时是 **dsh 的一个 Host 插件**：dsh 会话/终端里�
 
 | 任务 | 落地位置 | 关键点 |
 | --- | --- | --- |
-| 一、真实模型与异构适配层 | [adapters/llm_adapter.py](adapters/llm_adapter.py)、[core/router.py](core/router.py) | `DeepSeekAdapter` 基于 openai SDK；记录 `prompt_cache_hit_tokens`；路由按复杂度选真实模型 ID + 采样参数 |
+| 一、真实模型与异构适配层 | [adapters/llm_adapter.py](adapters/llm_adapter.py)、[core/router.py](core/router.py) | `DeepSeekAdapter` 用标准库 urllib 直连 OpenAI 兼容端点（零依赖）；记录 `prompt_cache_hit_tokens`；路由按复杂度选真实模型 ID + 采样参数 |
 | 二、SQLite 长期记忆 | [core/memory.py](core/memory.py)、[core/message_bus.py](core/message_bus.py) | 零依赖 `sqlite3`，表 `experiences(id, task_summary, successful_sop, timestamp)`；成功任务自动入库；主脑 Prompt 注入 LIKE 检索结果 |
 | 三、Meta-Agent 自升级 | [core/meta_agent.py](core/meta_agent.py)、[agents/meta.md](agents/meta.md) | `[Skill_Missing: xxx]` 或连续失败 3 次触发；生成→校验→**HITL 展示源码并等 Approve**→写盘注册→重试 |
 
 约束遵守情况：
 
-- **零第三方依赖**：核心/技能/测试只用标准库；只有 `--provider openai` 需要 `openai` SDK。
+- **零第三方依赖**：核心/技能/测试/真实模型通道只用标准库；`--provider openai` 走 urllib 直连，无需 SDK。
 - **I/O 仅在沙箱**：`file_ops` 与 Meta-Agent 生成的示例技能都限制在 `memory/sandbox/`。
 - **Meta-Agent 审批测试**：`TestMetaAgentApproval` 覆盖拒绝/批准/人工输入/非法命名/语法错误/重复注册等 8 个用例。
 
@@ -198,9 +198,9 @@ MOSS-Lite/
 │   ├── models.json           # 模型池（fast/balanced/deep）+ 真实 api_model
 │   └── settings.json         # provider / critic / HITL / 记忆 / Meta-Agent 开关
 ├── scripts/verify.sh         # 一键自检（单测 + 插件冒烟）
-├── tests/test_smoke.py       # 152 个主测试
+├── tests/test_smoke.py       # 182 个主测试
 ├── tests/test_negative.py    # 9 条负样本验收
-├── requirements.txt          # 仅 --provider openai 需要 openai SDK
+├── requirements.txt          # 运行时零依赖（可选扩展见文件注释）
 └── README.md
 ```
 
@@ -622,7 +622,7 @@ python -m core.main --learn "LLM agent memory" --offline
 ## 接入真实模型
 
 ```bash
-pip install -r requirements.txt
+# 零依赖：不需要 pip install，直接设置 Key
 # DeepSeek 官方端点（OpenAI 兼容协议）
 export MOSS_API_KEY="sk-..."          # Windows PowerShell: $env:MOSS_API_KEY="sk-..."
 python -m core.main --provider openai "获取本地系统信息并生成一句话健康摘要"
@@ -641,7 +641,7 @@ python -m core.main --provider openai "获取本地系统信息并生成一句�
 python -m unittest discover -s tests -v
 ```
 
-**188 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
+**191 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
 
 - 技能检索 / 两级渲染 / 未知技能纠正；
 - 按需加载闭环（首轮无详情、次轮有详情）；

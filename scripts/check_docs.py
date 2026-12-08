@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / "docs" / "archive"
 DOC_FILES = [
     ROOT / "README.md",
+    ROOT / "AGENTS.md",
     *sorted((ROOT / "docs").glob("*.md")),
     *sorted(ARCHIVE.glob("*.md")),
     ROOT / "dsh-plugin" / "README.md",
@@ -23,7 +24,8 @@ DOC_FILES = [
 
 LINK_RE = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 CODE_PATH_RE = re.compile(r"`((?:docs|core|skills|tests|agents|scripts|dsh-plugin)/[A-Za-z0-9_./*-]+\.(?:md|py|js|mjs|sh|json))`")
-COUNT_RE = re.compile(r"(\d+)\s*个(?:离线测试|离线用例|用例)")
+COUNT_RE = re.compile(r"(\d+)\+?\s*个(?:离线测试|离线用例|用例)")
+SMOKE_COUNT_RE = re.compile(r"(\d+)\s*个主测试")  # test_smoke.py 方法数（与总数不同）
 STALE_NAMES = ["client_smoke.mjs"]  # 已删除但仍可能被引用的文件
 
 
@@ -75,6 +77,7 @@ def main() -> int:
     _utf8_stdio()
     problems: list[str] = []
     counts: dict[str, int] = {}
+    smoke_counts: dict[str, int] = {}
     for doc in DOC_FILES:
         if not doc.exists():
             continue
@@ -90,6 +93,8 @@ def main() -> int:
             value = int(match.group(1))
             if value >= 50:  # 只校验全量测试数量，忽略“8 个用例”这类局部描述
                 counts.setdefault(rel_doc.as_posix(), set()).add(value)
+        for match in SMOKE_COUNT_RE.finditer(text):
+            smoke_counts.setdefault(rel_doc.as_posix(), set()).add(int(match.group(1)))
 
     actual = None if "--skip-tests" in sys.argv else actual_test_count()
     if actual is not None:
@@ -97,6 +102,15 @@ def main() -> int:
             for value in values:
                 if value != actual:
                     problems.append(f"{doc}: 测试数量写的是 {value}，实际 {actual}")
+
+    # “N 个主测试”专指 tests/test_smoke.py 的方法数（总用例 = 主测试 + negative）
+    smoke_file = ROOT / "tests" / "test_smoke.py"
+    if smoke_counts and smoke_file.exists():
+        smoke_actual = len(re.findall(r"^\s+def test_", smoke_file.read_text(encoding="utf-8"), re.M))
+        for doc, values in smoke_counts.items():
+            for value in values:
+                if value != smoke_actual:
+                    problems.append(f"{doc}: 主测试数量写的是 {value}，实际 {smoke_actual}")
 
     # 归档索引：每个归档文件都必须在 INDEX.md 里出现
     index = ARCHIVE / "INDEX.md"
@@ -113,7 +127,10 @@ def main() -> int:
         for item in problems:
             print(" -", item)
         return 1
-    print(f"文档检查通过（{len(DOC_FILES)} 个文件，测试数量 {actual if actual is not None else '跳过'}）")
+    print(
+        f"文档检查通过（{len(DOC_FILES)} 个文件，测试数量 {actual if actual is not None else '跳过'}，"
+        f"主测试 {smoke_actual if smoke_counts else '未声明'}）"
+    )
     return 0
 
 

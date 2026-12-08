@@ -40,6 +40,19 @@ from core.llm import LLMError  # noqa: E402
 from core.orchestrator import ArbitrationRequired, Orchestrator  # noqa: E402
 
 
+def _delegation_dir(project: Path, settings_arg: str) -> Path:
+    """委派会话目录跟随 settings.paths.memory，避免测试/临时 settings 污染真实 memory。"""
+    rel = "memory"
+    settings_file = Path(settings_arg) if settings_arg else project / "config" / "settings.json"
+    try:
+        data = json.loads(settings_file.read_text(encoding="utf-8"))
+        rel = str((data.get("paths") or {}).get("memory") or rel)
+    except (OSError, json.JSONDecodeError, TypeError):
+        pass
+    base = Path(rel)
+    return (base if base.is_absolute() else project / base) / "delegation"
+
+
 def emit(event: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(event, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -186,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
             ttl = float((json.loads(settings_file.read_text(encoding="utf-8")).get("delegation") or {}).get("ttl_hours", 24))
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             ttl = 24.0
-        items = Delegation.ledger(project, ttl_hours=ttl)
+        items = Delegation.ledger_dir(_delegation_dir(project, args.settings), ttl_hours=ttl)
         emit({"type": "delegations", "count": len(items), "items": items})
         return 0
 
@@ -200,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         stored: dict = {}
         try:
-            raw_session = (Path(project) / "memory" / "delegation" / f"{args.delegate_session}.json").read_text(encoding="utf-8")
+            raw_session = (_delegation_dir(project, args.settings) / f"{args.delegate_session}.json").read_text(encoding="utf-8")
             stored = json.loads(raw_session)
         except (OSError, json.JSONDecodeError):
             stored = {}
@@ -229,7 +242,9 @@ def main(argv: list[str] | None = None) -> int:
                 verbose=False,
                 event_sink=emit,
             )
-            result = Delegation(delegate_orchestrator).complete(args.delegate_session, results)
+            delegate = Delegation(delegate_orchestrator)
+            delegate.dir = _delegation_dir(project, args.settings)
+            result = delegate.complete(args.delegate_session, results)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             emit({"type": "error", "error": "delegate_failed", "detail": str(exc)})
             return 1
@@ -293,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
             from core.delegation import Delegation as _Delegation
 
             delegate = _Delegation.__new__(_Delegation)
-            delegate.dir = Path(project) / "memory" / "delegation"
+            delegate.dir = _delegation_dir(project, args.settings)
             result = delegate.start(args.delegate_start)
         except (OSError, ValueError) as exc:
             emit({"type": "error", "error": "delegate_start_failed", "detail": str(exc)})
@@ -314,7 +329,9 @@ def main(argv: list[str] | None = None) -> int:
                 verbose=False,
                 event_sink=emit,
             )
-            payload = Delegation(delegate_orchestrator).build_plan(task)
+            delegate = Delegation(delegate_orchestrator)
+            delegate.dir = _delegation_dir(project, args.settings)
+            payload = delegate.build_plan(task)
         except LLMError as exc:
             emit({"type": "error", "error": "llm_config", "detail": str(exc)})
             return 4

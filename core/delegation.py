@@ -322,8 +322,15 @@ class Delegation:
     @classmethod
     def ledger(cls, root: str | Path, *, ttl_hours: float = 24.0, max_items: int = 50) -> list[dict[str, Any]]:
         """不构造 Orchestrator 也能读台账（CLI 用）。"""
+        return cls.ledger_dir(Path(root) / "memory" / "delegation", ttl_hours=ttl_hours, max_items=max_items)
+
+    @classmethod
+    def ledger_dir(
+        cls, directory: str | Path, *, ttl_hours: float = 24.0, max_items: int = 50
+    ) -> list[dict[str, Any]]:
+        """从指定目录读台账（桥用：目录取 settings.paths.memory）。"""
         obj = cls.__new__(cls)
-        obj.dir = Path(root) / "memory" / "delegation"
+        obj.dir = Path(directory)
         return obj.list_delegations(ttl_hours=ttl_hours, max_items=max_items)
 
     def list_delegations(self, *, ttl_hours: float = 24.0, max_items: int = 50) -> list[dict[str, Any]]:

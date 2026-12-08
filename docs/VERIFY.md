@@ -22,7 +22,7 @@ bash scripts/verify.sh
 
 ```
 == 1/3 Python 单元测试 ==
-Ran 188 tests in 6.0s
+Ran 191 tests in 6.0s
 OK
 == 2/3 dsh 插件冒烟（Node） ==
 ...
@@ -35,7 +35,7 @@ doc check passed: ...
 也可以分开跑：
 
 ```bash
-python -m unittest discover -s tests -v      # 188 个用例
+python -m unittest discover -s tests -v      # 191 个用例
 node dsh-plugin/test/tool_smoke.mjs          # 51 项 PASS
 python scripts/check_docs.py                 # 链接/代码路径/计数/归档索引
 ```
@@ -49,7 +49,7 @@ git config core.hooksPath .githooks
 钩子就是 `bash scripts/verify.sh`；不想跑时用 `git commit --no-verify`（仅限明确知道风险时）。
 CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scripts/verify.sh`）。
 
-**这 188 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
+**这 191 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
 
 | 测试类 | 验证点 |
 | --- | --- |
@@ -66,6 +66,7 @@ CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scr
 | `TestLedgerAndHandoff` | 台账 submitted/completed/expired、input_required 中断后续跑、交接 4KB + front-matter、preflight 注入、记忆分层 |
 | `TestDebateConvergence` | 无新论据提前收敛、安全分歧仍升级、开工前情报三源 |
 | `TestHostLLM` | host 后端 roundtrip、usage 回填与缓存率、错误应答抛 LLMError |
+| `TestStdlibDeepSeekAdapter` | openai 兼容端点契约：HTTP 往返、usage/缓存解析、401 错误不含 Key、缺 Key 报错（本地假服务，不联网） |
 | `TestDelegation` | 计划含模型/预算/约束、回收报告跑 Critic 并写经验、未知会话拒绝 |
 | `TestDelegationBridge` | 桥的 delegate-plan → delegate-results 两段式 |
 | `TestContextCompaction` | 小结果不变、大结果压缩到上限、完整结果可回读 |

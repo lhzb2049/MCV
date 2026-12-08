@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from adapters import AdapterInput, get_adapter  # noqa: E402
-from adapters.llm_adapter import LLMAdapter, UsageRecord  # noqa: E402
+from adapters.llm_adapter import LLMAdapter, LLMError, UsageRecord  # noqa: E402
 from adapters.workbuddy_adapter import WorkBuddyGUI  # noqa: E402
 from core.budget import BudgetExceeded, BudgetGuard  # noqa: E402
 from core.executor import EcosystemRequired, ExternalEcosystemHandler, SkillExecutor  # noqa: E402
@@ -3008,6 +3008,76 @@ class TestGrillBridge(unittest.TestCase):
         self.assertIn("【Grill 已确认】", grill["refined_task"])
         self.assertIn("final", [event["type"] for event in done_events])
         shutil.rmtree(ROOT / "memory" / "grill", ignore_errors=True)
+
+
+class TestStdlibDeepSeekAdapter(unittest.TestCase):
+    """provider=openai 的 HTTP 契约：标准库实现，不依赖 openai SDK。"""
+
+    def _serve(self, body: dict, status: int = 200):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                raw = json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args) -> None:  # 安静
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def test_roundtrip_usage_and_cache(self) -> None:
+        from adapters.llm_adapter import DeepSeekAdapter
+
+        port = self._serve(
+            {
+                "choices": [{"message": {"content": "pong"}}],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 3,
+                    "total_tokens": 13,
+                    "prompt_cache_hit_tokens": 4,
+                    "prompt_cache_miss_tokens": 6,
+                },
+            }
+        )
+        adapter = DeepSeekAdapter(base_url=f"http://127.0.0.1:{port}/v1", api_key="test-key", timeout=5)
+        text = adapter.complete([Message("user", "ping")], model="deepseek-chat")
+        self.assertEqual(text, "pong")
+        usage = adapter.last_usage
+        self.assertEqual(usage.prompt_tokens, 10)
+        self.assertEqual(usage.completion_tokens, 3)
+        self.assertEqual(usage.prompt_cache_hit_tokens, 4)
+        self.assertAlmostEqual(adapter.usage_summary()["cache_hit_rate"], 0.4)
+
+    def test_http_error_is_llm_error_without_key(self) -> None:
+        from adapters.llm_adapter import DeepSeekAdapter
+
+        port = self._serve({"error": {"message": "invalid api key"}}, status=401)
+        adapter = DeepSeekAdapter(base_url=f"http://127.0.0.1:{port}/v1", api_key="secret-key", timeout=5)
+        with self.assertRaises(LLMError) as ctx:
+            adapter.complete([Message("user", "ping")], model="deepseek-chat")
+        message = str(ctx.exception)
+        self.assertIn("401", message)
+        self.assertIn("invalid api key", message)
+        self.assertNotIn("secret-key", message)
+
+    def test_missing_key_raises(self) -> None:
+        from adapters.llm_adapter import DeepSeekAdapter
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(LLMError):
+                DeepSeekAdapter(base_url="http://127.0.0.1:1/v1")
 
 
 if __name__ == "__main__":
