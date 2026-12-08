@@ -3088,6 +3088,42 @@ class TestTokenBench(unittest.TestCase):
         self.assertEqual(len(data["rows"]), 3)
 
 
+class TestMossBrain(unittest.TestCase):
+    """外部大脑轻命令：检索/记忆/交接，不启动多 Agent 编排。"""
+
+    def _run(self, *args: str, env_extra: dict | None = None):
+        env = dict(os.environ)
+        env.update(env_extra or {})
+        return subprocess.run(
+            [sys.executable, "scripts/moss_brain.py", *args],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+            errors="replace", env=env, timeout=120,
+        )
+
+    def test_knowledge_search_isolated_hits(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        repo_hits = ROOT / "memory" / "knowledge_hits.jsonl"
+        before = repo_hits.read_bytes() if repo_hits.exists() else None
+        proc = self._run("knowledge", "UnicodeDecodeError", env_extra={"MOSS_MEMORY_DIR": str(tmp)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("win-subprocess-hidden-decode-error", proc.stdout)
+        self.assertTrue((tmp / "knowledge_hits.jsonl").exists())
+        after = repo_hits.read_bytes() if repo_hits.exists() else None
+        self.assertEqual(before, after)
+
+    def test_remember_recall_and_handoff(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        env = {"MOSS_MEMORY_DIR": str(tmp), "MOSS_MEMORY_DB": str(tmp / "exp.sqlite3")}
+        p1 = self._run("remember", "--task", "整理日志", "--sop", "先按日期分组", env_extra=env)
+        self.assertEqual(p1.returncode, 0, p1.stderr)
+        p2 = self._run("recall", "整理日志", env_extra=env)
+        self.assertIn("先按日期分组", p2.stdout)
+        p3 = self._run("handoff", "--write", "进度：测试", env_extra=env)
+        self.assertIn('"ok": true', p3.stdout)
+        p4 = self._run("handoff", env_extra=env)
+        self.assertIn("进度：测试", p4.stdout)
+
+
 class TestStdlibDeepSeekAdapter(unittest.TestCase):
     """provider=openai 的 HTTP 契约：标准库实现，不依赖 openai SDK。"""
 

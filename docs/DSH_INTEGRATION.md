@@ -366,6 +366,16 @@ DSH 0.2.1 起，根会话可在「模型 / 推理等级」菜单打开**使用�
 [ ] moss_delegations 确认状态 completed、经验已入库
 ```
 
+### 3.17 轻量外部大脑与 skill 打包
+
+`scripts/moss_brain.py` 提供不启动编排的四个动作：`knowledge`（MisakaNet 检索）、
+`recall`（经验库回忆）、`remember`（写 SOP）、`handoff`（L1 交接），数据目录跟随
+`settings.paths`，可用 `MOSS_MEMORY_DIR` / `MOSS_MEMORY_DB` 临时隔离。
+
+它已包装成 dsh skill `moss-collab`（安装于 `D:/.dsh/skills/moss-collab/`）：
+description/whenToUse 让模型在“复杂、多步、需独立复核”时才启用 MOSS 委派；
+日常问答只走检索与记忆。重模式流程仍按 §3.13/§3.14，任务板映射见 §3.16。
+
 ## 4. 配置
 
 bundle 自带 `cordis.patch.yml`：
