@@ -83,5 +83,9 @@
   },
   "handoff": {
     "auto_write": true
+  },
+  "usage": {
+    "retention_keep": 2000,
+    "retention_days": 30
   }
 }

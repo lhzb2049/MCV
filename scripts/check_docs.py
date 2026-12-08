@@ -62,7 +62,17 @@ def actual_test_count() -> int | None:
     return None
 
 
+def _utf8_stdio() -> None:
+    """Windows 控制台默认 cp936，中文输出会乱码；统一成 UTF-8。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _utf8_stdio()
     problems: list[str] = []
     counts: dict[str, int] = {}
     for doc in DOC_FILES:

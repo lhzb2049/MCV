@@ -19,6 +19,8 @@ memory/ecosystem_cache.json
 memory/knowledge_hits.jsonl
 memory/context_results/
 memory/grill/
+memory/delegation/
+memory/handoff.md
 memory/health_report.md
 memory/transcripts/
 memory/sandbox/*

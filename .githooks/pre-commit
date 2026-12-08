@@ -1,0 +1,11 @@
+#!/bin/sh
+# 提交前自检：跑完整 verify（Python 测试 + dsh 插件冒烟 + 文档漂移检查）。
+# 启用一次：git config core.hooksPath .githooks
+# 紧急跳过：git commit --no-verify（仅在明确知道风险时）
+set -u
+cd "$(dirname "$0")/.." || exit 2
+echo "[pre-commit] bash scripts/verify.sh"
+if ! bash scripts/verify.sh; then
+  echo "[pre-commit] 自检未通过，提交已拦截" >&2
+  exit 1
+fi

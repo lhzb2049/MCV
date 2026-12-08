@@ -66,6 +66,19 @@ def _delegation_ttl() -> float:
         return 24.0
 
 
+def _usage_retention() -> tuple[int, int]:
+    """usage-gc 默认保留策略：最近 N 条 ∪ 最近 D 天，异常时回退 2000/30。"""
+    keep, days = 2000, 30
+    try:
+        data = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
+        section = data.get("usage") or {}
+        keep = int(section.get("retention_keep", keep))
+        days = int(section.get("retention_days", days))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        pass
+    return max(0, keep), max(1, days)
+
+
 def _grill_max() -> int:
     """从 settings 读取 grill.max_questions，异常时回退 5。"""
     try:
@@ -118,6 +131,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list-skills", action="store_true", help="列出技能目录")
     parser.add_argument("--search-skill", metavar="KEYWORD", default=None, help="按关键词检索技能")
     parser.add_argument("--usage", action="store_true", help="查看真实使用埋点聚合")
+    parser.add_argument("--usage-gc", action="store_true", help="裁剪使用埋点（保留最近 N 条与最近 D 天的并集）")
+    parser.add_argument("--usage-keep", type=int, default=None, help="usage-gc 保留条数（默认 settings.usage.retention_keep）")
+    parser.add_argument("--usage-days", type=int, default=None, help="usage-gc 保留天数（默认 settings.usage.retention_days）")
     parser.add_argument("--memory", action="store_true", help="查看 SQLite 经验库统计与最近记录")
     parser.add_argument("--memory-search", metavar="KEYWORD", default=None, help="按关键词检索历史经验")
     parser.add_argument("--forget", type=int, metavar="ID", default=None, help="删除指定 id 的经验（清理被污染记忆）")
@@ -291,6 +307,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.usage:
         store = MemoryStore(_memory_path())
         print(json.dumps(store.usage_summary(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.usage_gc:
+        store = MemoryStore(_memory_path())
+        default_keep, default_days = _usage_retention()
+        keep = args.usage_keep if args.usage_keep is not None else default_keep
+        days = args.usage_days if args.usage_days is not None else default_days
+        print(json.dumps(store.gc_usage(keep=keep, days=days), ensure_ascii=False, indent=2))
         return 0
 
     if args.memory or args.memory_search or args.forget is not None or args.gc:

@@ -17,7 +17,7 @@ import difflib
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -349,6 +349,37 @@ class MemoryStore:
             "avg_elapsed_ms": round(elapsed / len(rows), 1) if rows else 0,
             "top_skills": sorted(skills.items(), key=lambda item: item[1], reverse=True)[:10],
             "latest": rows[0]["timestamp"] if rows else None,
+        }
+
+    def gc_usage(self, *, keep: int = 2000, days: int = 30) -> dict[str, Any]:
+        """裁剪使用埋点：保留「最近 keep 条」与「最近 days 天」的并集。
+
+        日常使用下 usage_events 只增不减，长期会拖慢 `--usage` 聚合。
+        保留策略取并集而不是交集：既不会因为跑得多而删掉当天数据，
+        也不会因为长期不跑而丢掉最近 keep 条的对照样本。
+        只删除，不改写历史；返回真实删除行数，便于人工核对。
+        """
+
+        keep = max(0, int(keep))
+        days = max(1, int(days))
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._connect() as conn:
+            before = int(conn.execute("SELECT COUNT(*) FROM usage_events").fetchone()[0])
+            cursor = conn.execute(
+                "DELETE FROM usage_events WHERE id NOT IN ("
+                " SELECT id FROM (SELECT id FROM usage_events ORDER BY id DESC LIMIT ?)"
+                " UNION SELECT id FROM usage_events WHERE timestamp >= ?)",
+                (keep, cutoff),
+            )
+            deleted = int(cursor.rowcount or 0)
+            conn.commit()
+        return {
+            "deleted": deleted,
+            "before": before,
+            "remaining": before - deleted,
+            "keep": keep,
+            "days": days,
+            "cutoff": cutoff,
         }
 
     def recent_run_metrics(self, limit: int = 10) -> list[dict[str, Any]]:

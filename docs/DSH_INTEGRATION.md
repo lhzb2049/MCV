@@ -266,6 +266,10 @@ moss_handoff(clear=true)             # 清空
 `moss_delegations` 的 `pending` 只统计 `planned/expired`，用来发现"派了没回执"的委派；
 `moss_handoff` 写的是 `memory/handoff.md`，开工前情报会自动注入。
 
+**交接约定（收尾必写）**：每个任务结束前用 `moss_handoff` 写一次「进度 / 下一步 / 卡点」。
+人工内容优先：自动写入只在文件缺失或为空时发生，之后反复运行也不会覆盖人写的内容；
+人工要改就整份覆盖（`moss_handoff(content=...)` 或 `--handoff-write`）。4KB 是硬上限，超限报错而不是静默截断。
+
 
 ```text
 GET /moss-ledger    → 台账 JSON（items 含 status / next_action / resume_with）

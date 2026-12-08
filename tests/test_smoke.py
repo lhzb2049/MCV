@@ -2425,6 +2425,59 @@ class TestUsageTelemetry(unittest.TestCase):
         self.assertEqual(summary["top_skills"][0], ("system_info", 2))
         self.assertEqual(summary["avg_elapsed_ms"], 250.0)
 
+    def test_gc_usage_keeps_newest_and_recent_union(self) -> None:
+        store = MemoryStore(Path(tempfile.mkdtemp()) / "u.sqlite3")
+        for i in range(3):
+            store.record_usage(
+                task_summary=f"old{i}", provider="mock", skills=[], llm_calls=1,
+                prompt_tokens=1, completion_tokens=1, elapsed_ms=1, status="ok",
+                timestamp="2020-01-01T00:00:00+00:00",
+            )
+        for i in range(2):
+            store.record_usage(
+                task_summary=f"new{i}", provider="mock", skills=[], llm_calls=1,
+                prompt_tokens=1, completion_tokens=1, elapsed_ms=1, status="ok",
+            )
+        report = store.gc_usage(keep=2, days=30)
+        self.assertEqual(report["deleted"], 3)
+        self.assertEqual(report["remaining"], 2)
+        self.assertEqual(report["before"], 5)
+        self.assertEqual(store.usage_summary()["runs"], 2)
+
+    def test_gc_usage_recent_window_protects_beyond_keep(self) -> None:
+        store = MemoryStore(Path(tempfile.mkdtemp()) / "u.sqlite3")
+        for i in range(4):
+            store.record_usage(
+                task_summary=f"new{i}", provider="mock", skills=[], llm_calls=1,
+                prompt_tokens=1, completion_tokens=1, elapsed_ms=1, status="ok",
+            )
+        report = store.gc_usage(keep=1, days=30)
+        self.assertEqual(report["deleted"], 0)
+        self.assertEqual(report["remaining"], 4)
+
+    def test_cli_usage_gc(self) -> None:
+        import contextlib
+        import io
+
+        from core import main as cli
+
+        store_path = Path(tempfile.mkdtemp()) / "u.sqlite3"
+        store = MemoryStore(store_path)
+        store.record_usage(
+            task_summary="old", provider="mock", skills=[], llm_calls=1,
+            prompt_tokens=1, completion_tokens=1, elapsed_ms=1, status="ok",
+            timestamp="2020-01-01T00:00:00+00:00",
+        )
+        buffer = io.StringIO()
+        with mock.patch.object(cli, "_memory_path", return_value=store_path), contextlib.redirect_stdout(buffer):
+            code = cli.main(["--usage-gc", "--usage-keep", "0", "--usage-days", "1"])
+        self.assertEqual(code, 0)
+        report = json.loads(buffer.getvalue())
+        self.assertEqual(report["deleted"], 1)
+        self.assertEqual(report["remaining"], 0)
+        self.assertEqual(report["keep"], 0)
+        self.assertEqual(report["days"], 1)
+
     def test_orchestrator_run_records_usage(self) -> None:
         tmp = Path(tempfile.mkdtemp())
         mini = _make_mini_repo(tmp)

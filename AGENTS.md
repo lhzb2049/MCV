@@ -42,7 +42,8 @@ bash scripts/verify.sh          # Python 162+ 用例 + dsh 插件冒烟，必须
 
 - **真实网络与 mock 必须可区分**：学习/审查结果要标明来源（`simulated` / `source=github`）；
 - **委派执行**遵循 `docs/DSH_INTEGRATION.md`：`subagent_plan → delegate_results`，状态以 A2A 语义为准；
-- **交接**：长任务结束前用 `moss_handoff` 写“进度 / 下一步 / 卡点”，上限 4KB。
+- **交接**：每个任务收尾必用 `moss_handoff` 写一次“进度 / 下一步 / 卡点”，上限 4KB；
+  人工内容优先——自动写入只在文件缺失/为空时发生，人工写入直接整份覆盖；
 
 ## 5. 任务归档（完成即可交付的一部分）
 
