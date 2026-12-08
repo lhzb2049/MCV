@@ -481,6 +481,17 @@ class Delegation:
             self.orch._say(f"[记忆] 原生子 Agent 的 SOP 已写入 SQLite（id={experience_id}）")
 
         answer = self.orch._final_answer(reports, review)
+        # 人类标记 blocked 时，最终答复不能只挑 ok 步骤的摘要把阻塞吞掉。
+        blocked = [
+            report
+            for report in reports
+            if report.status == "failed" and (report.data or {}).get("human_task")
+        ]
+        if blocked:
+            note = "；".join(
+                f"人类阻塞 {report.step_id}：{report.error or report.summary}" for report in blocked
+            )
+            answer = f"{answer}\n[人类阻塞] {note}" if answer else f"[人类阻塞] {note}"
         child_tokens = sum(
             int((report.data or {}).get("tokens") or 0) for report in reports
         )

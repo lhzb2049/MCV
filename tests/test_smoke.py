@@ -2248,6 +2248,25 @@ class TestDelegation(unittest.TestCase):
         self.assertTrue(delegation.pending_reports(session)["ready_to_complete"])
         self.assertIn("已装好", result["final_answer"] if "final_answer" in result else str(result))
 
+    def test_human_blocked_surfaces_in_answer(self) -> None:
+        from core.delegation import Delegation
+        from core.types import Plan, Step
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(
+            goal="g",
+            steps=[Step(id="S1", title="a", instruction="i"),
+                   Step(id="S2", title="h", instruction="do", type="human_task")],
+        )
+        with mock.patch.object(orchestrator, "plan", return_value=plan):
+            delegation = Delegation(orchestrator)
+            payload = delegation.build_plan("g")
+        session = payload["session_id"]
+        delegation.submit_human_reply(session, "S2", "task_blocked: 做不了")
+        result = delegation.complete(session, [{"id": "S1", "status": "ok", "summary": "ok", "data": {}}])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("做不了", result["final_answer"])
+
     def test_complete_runs_critic_and_saves_experience(self) -> None:
         from core.delegation import Delegation
 

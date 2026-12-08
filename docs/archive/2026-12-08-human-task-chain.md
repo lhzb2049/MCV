@@ -35,6 +35,12 @@ Phase 8 已支持 `human_task` 步骤类型，但 planner 解析不传 `type`、
 实测：reply 后 `next.pending_agent_steps=["S1"]`、`next_action=delegate_results`；
 收口后再 list，`ready_to_complete=true`。
 
+## 补充：人类 blocked 不再被最终答复吞掉（2026-12-08）
+
+`complete()` 计算最终答复后，若存在 `data.human_task=true` 且 `status=failed` 的报告，
+追加 `[人类阻塞] <step>：<原因>`。新增测试：`task_blocked: 做不了` → 会话 `failed`，
+`final_answer` 含“做不了”。
+
 ## 未做 / 未验证 / 风险
 
 - 真实模型 planner 是否稳定输出 `human_task` 未验证（提示词未改；只有显式要求“让人来做”时才会用）；
