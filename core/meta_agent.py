@@ -132,6 +132,60 @@ def inspect_system(
                 }
             )
 
+    # Phase 8：按「拒绝理由」聚合。同一理由反复出现说明问题不在规则阈值，
+    # 而在 Agent 持续产出同类不该做的方案——该改的是 Prompt / 技能说明。
+    # 这里只产出建议，不自动改 HITL_RULES.md：规则是安全边界本身，
+    # 让被监督者自动改监督规则等于权限提升，必须由人确认后修改。
+    denials = [audit for audit in audits if audit.get("approved") is False]
+    if denials:
+        reason_counter = Counter(
+            str(audit.get("deny_category") or "未说明") for audit in denials
+        )
+        distribution = "，".join(
+            f"{category} {count} 次" for category, count in reason_counter.most_common()
+        )
+        findings.append(
+            {
+                "type": "hitl_reason",
+                "severity": "medium" if len(denials) >= 3 else "low",
+                "title": f"过去 {len(denials)} 次 denied，原因分布：{distribution}",
+                "detail": (
+                    "拒绝理由集中说明 Agent 在反复提交同类不该做的方案；"
+                    "「未说明」占比高则说明审批流于形式，认知摩擦不足。"
+                ),
+                "suggestion": (
+                    "按主导理由修订对应 Prompt / 技能说明（不是放宽规则）："
+                    "安全红线→在 agents/*.md 补禁止项；成本过高→压缩步骤或加预算提示；"
+                    "方向不对→补任务边界说明。规则改动需人工确认后编辑 HITL_RULES.md"
+                ),
+                "reason_distribution": dict(reason_counter),
+                "denied_total": len(denials),
+            }
+        )
+        # 主导理由重复 ≥3 次 → 单独提一条可执行的规则修订建议
+        top_reason, top_count = reason_counter.most_common(1)[0]
+        if top_count >= 3 and top_reason != "未说明":
+            rules_hit = Counter(
+                str(audit.get("rule_id") or "无")
+                for audit in denials
+                if str(audit.get("deny_category") or "未说明") == top_reason
+            )
+            findings.append(
+                {
+                    "type": "hitl_rule_review",
+                    "severity": "high",
+                    "title": f"理由「{top_reason}」重复 {top_count} 次，涉及规则：{'、'.join(rules_hit)}",
+                    "detail": "同一理由反复拒绝同一批规则，Agent 侧没有吸收教训。",
+                    "suggestion": (
+                        f"人工复核 agents/HITL_RULES.md 中 {'、'.join(rules_hit)} 的表述，"
+                        "并在对应 agent Prompt 里补上该理由对应的禁止项；"
+                        "本建议不自动落盘——规则是安全边界，需人确认"
+                    ),
+                    "reason": top_reason,
+                    "rules": dict(rules_hit),
+                }
+            )
+
     groups: list[list[dict[str, Any]]] = []
     for run in runs[:10]:
         for group in groups:
