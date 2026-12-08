@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# MOSS-Lite CLI 启动器（dsh 终端友好）
+# 用法：./moss "统计沙箱里的文件" / ./moss --memory / ./moss --forget 3
+set -euo pipefail
+cd "$(dirname "$0")"
+exec python -m core.main "$@"

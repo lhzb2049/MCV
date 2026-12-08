@@ -1,0 +1,15 @@
+# MOSS-Lite 运行依赖
+#
+# 核心框架（core/、skills/、adapters/、tests/）只使用 Python 标准库，
+# 开箱即用：python -m core.main "任务"
+#
+# 下面这一项仅在 --provider openai（真实大模型 API）时需要：
+openai>=1.40.0
+
+# 可选：system_info 技能在装了 psutil 时会给出更完整的内存信息
+# psutil>=5.9
+
+# 可选：WorkBuddy 的物理 GUI 接管（Phase 5）
+# 不安装也能运行：WorkBuddyGUI 会退化为 mock 后端（os.listdir 模拟找文件），
+# 且任何物理点击/按键在启用前都必须通过 HITL。
+# pyautogui>=0.9

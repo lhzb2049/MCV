@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MOSS-Lite multi-agent engine",
+    "description": "Run the local MOSS-Lite master–worker engine from dsh: task planning, on-demand skill loading, HITL approvals, SQLite experience memory and a token budget circuit breaker.",
+    "detail": "README.md"
+  }
+}

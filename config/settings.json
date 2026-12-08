@@ -1,0 +1,87 @@
+{
+  "default_provider": "mock",
+  "providers": {
+    "mock": {
+      "type": "mock"
+    },
+    "openai": {
+      "type": "openai",
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key_env": "MOSS_API_KEY",
+      "timeout": 90
+    }
+  },
+  "max_steps": 6,
+  "max_skill_rounds": 3,
+  "max_tool_turns": 3,
+  "critic_enabled": true,
+  "allow_code_exec": false,
+  "experience_top_k": 3,
+  "skill_registry": "skills/skill_registry.json",
+  "model_config": "config/models.json",
+  "budget": {
+    "max_tokens_per_task": 120000
+  },
+  "memory": {
+    "max_records": 100,
+    "dedupe_threshold": 0.92,
+    "bypass": {
+      "enabled": true,
+      "threshold": 0.9
+    }
+  },
+  "debate": {
+    "enabled": true,
+    "max_rounds": 3
+  },
+  "grill": {
+    "enabled": true,
+    "max_questions": 5
+  },
+  "learning": {
+    "offline_fallback": true,
+    "limit": 5
+  },
+  "workbuddy": {
+    "enabled": true,
+    "home": "",
+    "search_dirs": [
+      "Desktop",
+      "Downloads",
+      "Documents"
+    ],
+    "allow_physical": false,
+    "delay": 0.02
+  },
+  "dsh": {
+    "enabled": true
+  },
+  "hitl": {
+    "rules": "agents/HITL_RULES.md",
+    "audit": "memory/hitl_audit.jsonl"
+  },
+  "paths": {
+    "memory": "memory",
+    "transcripts": "memory/transcripts",
+    "sandbox": "memory/sandbox",
+    "experience_db": "memory/experience.sqlite3"
+  },
+  "meta": {
+    "enabled": true,
+    "prompt": "agents/meta.md",
+    "skills_dir": "skills",
+    "state": "memory/meta_state.json",
+    "failure_threshold": 3,
+    "max_source_bytes": 200000
+  },
+  "context": {
+    "max_tool_result_bytes": 8000,
+    "head_items": 5
+  },
+  "delegation": {
+    "ttl_hours": 24
+  },
+  "handoff": {
+    "auto_write": true
+  }
+}

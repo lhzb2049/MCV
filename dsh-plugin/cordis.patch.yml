@@ -1,0 +1,13 @@
+# MOSS-Lite bundle: exposes the local Python multi-agent engine as the `moss` tool.
+# projectDir 留空时自动取插件所在仓库根目录；如果仓库移动，这里无需改。
+- insert:
+    - id: moss-lite
+      name: '@local/moss-lite'
+      config:
+        projectDir: ''
+        python: 'python'
+        provider: 'mock'
+        budgetTokens: 120000
+        hitl: 'ask'
+        timeoutMs: 600000
+        maxRecords: 100

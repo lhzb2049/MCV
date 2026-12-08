@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="MOSS-Lite">
+  <rect width="128" height="128" rx="24" fill="#0f172a"/>
+  <g fill="none" stroke="#38bdf8" stroke-width="4" stroke-linecap="round">
+    <path d="M64 28v22M64 78v22M28 64h22M78 64h22M40 40l16 16M88 40L72 56M40 88l16-16M88 88L72 72"/>
+  </g>
+  <circle cx="64" cy="64" r="14" fill="#38bdf8"/>
+  <g fill="#f8fafc">
+    <circle cx="64" cy="22" r="7"/>
+    <circle cx="64" cy="106" r="7"/>
+    <circle cx="22" cy="64" r="7"/>
+    <circle cx="106" cy="64" r="7"/>
+    <circle cx="40" cy="40" r="6"/>
+    <circle cx="88" cy="40" r="6"/>
+    <circle cx="40" cy="88" r="6"/>
+    <circle cx="88" cy="88" r="6"/>
+  </g>
+</svg>

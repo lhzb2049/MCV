@@ -1,0 +1,8 @@
+# 任务归档索引
+
+> 由 `AGENTS.md` §5 要求：每个任务收尾时在底部追加一行。只追加，不改写历史行。
+
+| 日期 | 任务 | 状态 | 归档 |
+| --- | --- | --- | --- |
+| 2026-12-08 | 真实使用埋点 + 文档漂移检查 | 完成 | [2026-12-08-usage-telemetry-and-docs.md](2026-12-08-usage-telemetry-and-docs.md) |
+| 2026-12-08 | 记忆去重/自动交接 + MisakaNet 可评估化 | 完成 | [2026-12-08-memory-and-misakanet.md](2026-12-08-memory-and-misakanet.md) |

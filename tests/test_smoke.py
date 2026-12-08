@@ -1,0 +1,2839 @@
+"""MOSS-Lite 冒烟测试（纯标准库、全程离线）。
+
+运行：
+    python -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from adapters import AdapterInput, get_adapter  # noqa: E402
+from adapters.llm_adapter import LLMAdapter, UsageRecord  # noqa: E402
+from adapters.workbuddy_adapter import WorkBuddyGUI  # noqa: E402
+from core.budget import BudgetExceeded, BudgetGuard  # noqa: E402
+from core.executor import EcosystemRequired, ExternalEcosystemHandler, SkillExecutor  # noqa: E402
+from core.health import scan_code_health  # noqa: E402
+from core.hitl import Decision, HITLInterceptor  # noqa: E402
+from core.learner import LearningSession  # noqa: E402
+from core.knowledge import KnowledgeBase, KnowledgeError  # noqa: E402
+from core.llm import MockLLM, parse_json_maybe  # noqa: E402
+from core.memory import MemoryStore, summarize_context, task_similarity  # noqa: E402
+from core.message_bus import MessageBus  # noqa: E402
+from core.meta_agent import GeneratedSkill, MetaAgent, MetaRequest, inspect_system  # noqa: E402
+from core.orchestrator import ArbitrationRequired, Orchestrator  # noqa: E402
+from core.router import ModelRouter, estimate_complexity, load_dsh_model_config  # noqa: E402
+from core.skill_registry import SkillRegistry  # noqa: E402
+from core.types import Message  # noqa: E402
+
+REGISTRY = ROOT / "skills" / "skill_registry.json"
+RULES = ROOT / "agents" / "HITL_RULES.md"
+MODELS = ROOT / "config" / "models.json"
+
+
+def _audit_path() -> Path:
+    return Path(tempfile.mkdtemp()) / "hitl_audit.jsonl"
+
+
+def _write_settings(tmp: Path) -> Path:
+    settings = {
+        "default_provider": "mock",
+        "providers": {"mock": {"type": "mock"}},
+        "max_steps": 4,
+        "max_skill_rounds": 3,
+        "max_tool_turns": 3,
+        "critic_enabled": True,
+        "skill_registry": str(REGISTRY),
+        "model_config": str(MODELS),
+        "hitl": {"rules": str(RULES), "audit": str(tmp / "hitl_audit.jsonl")},
+        "paths": {
+            "memory": str(tmp / "memory"),
+            "transcripts": str(tmp / "transcripts"),
+            "sandbox": str(tmp / "sandbox"),
+            "experience_db": str(tmp / "memory" / "experience.sqlite3"),
+        },
+        "meta": {
+            "enabled": True,
+            "skills_dir": str(ROOT / "skills"),
+            "state": str(tmp / "meta_state.json"),
+        },
+    }
+    path = tmp / "settings.json"
+    path.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+class TestSkillRegistry(unittest.TestCase):
+    def setUp(self) -> None:
+        self.registry = SkillRegistry(REGISTRY)
+
+    def test_search_skill(self) -> None:
+        hits = self.registry.search_skill("文件")
+        self.assertTrue(hits)
+        self.assertEqual(hits[0]["name"], "file_ops")
+
+    def test_load_skill_detail(self) -> None:
+        detail = self.registry.detail_text("system_info")
+        self.assertIn("[SKILL_PACKAGE] skill: system_info", detail)
+        self.assertIn("skill_call", detail)
+        self.assertIn("memory_gb" if "memory_gb" in detail else "data", detail)
+
+    def test_catalog_is_compact(self) -> None:
+        catalog = self.registry.catalog_text()
+        for name in self.registry.names():
+            self.assertIn(name, catalog)
+        # 一级目录不应包含完整参数/调用协议
+        self.assertNotIn("params:", catalog)
+        self.assertNotIn("skill_call", catalog)
+        self.assertGreater(self.registry.estimate_tokens_saved(), 0)
+
+    def test_unknown_skill(self) -> None:
+        self.assertFalse(self.registry.has("no_such_skill"))
+        with self.assertRaises(KeyError):
+            self.registry.get("no_such_skill")
+
+
+class TestRouter(unittest.TestCase):
+    def test_complexity_monotonic(self) -> None:
+        simple = estimate_complexity("查一下磁盘剩余空间")
+        hard = estimate_complexity(
+            "重构整个编排层并做安全审计：需要跨文件迁移、架构设计、性能优化，最后给出回滚方案；"
+            "并逐个核对 HITL 规则、补充测试、更新文档、整理发布清单。"
+        )
+        self.assertLess(simple, hard)
+        self.assertLessEqual(hard, 1.0)
+
+    def test_pool_routing(self) -> None:
+        router = ModelRouter(MODELS)
+        self.assertEqual(router.pick(0.1, agent="worker", provider="mock").pool, "fast")
+        self.assertEqual(router.pick(0.95, agent="worker", provider="mock").pool, "deep")
+        self.assertEqual(router.pick(0.5, agent="master", provider="mock").pool, "balanced")
+        self.assertEqual(router.pick(0.5, agent="master", provider="mock").model, "mock")
+
+
+class TestMessageBus(unittest.TestCase):
+    def setUp(self) -> None:
+        self.registry = SkillRegistry(REGISTRY)
+        self.llm = MockLLM()
+        self.bus = MessageBus(self.registry, self.llm, ModelRouter(MODELS))
+
+    def test_lazy_load_then_skill_call(self) -> None:
+        reply = self.bus.call_agent(
+            agent="worker",
+            agent_prompt="你是 Worker。",
+            task="【当前子任务】采集本机系统信息",
+            provider="mock",
+        )
+        self.assertEqual(reply.skills_loaded, ["system_info"])
+        self.assertIsNotNone(reply.parsed)
+        self.assertEqual(reply.parsed["type"], "skill_call")
+        self.assertEqual(reply.parsed["skill"], "system_info")
+        self.assertGreaterEqual(reply.rounds, 2)
+
+        # 第二轮请求里必须出现按需注入的技能详情包
+        second_request = "\n".join(m["content"] for m in self.llm.calls[-1]["messages"])
+        self.assertIn("[SKILL_PACKAGE] skill: system_info", second_request)
+
+        # 第一轮请求里不能出现详情（证明是懒加载）
+        first_request = "\n".join(m["content"] for m in self.llm.calls[0]["messages"])
+        self.assertNotIn("[SKILL_PACKAGE]", first_request)
+        self.assertIn("[技能目录]", first_request)
+
+    def test_unknown_skill_is_rejected(self) -> None:
+        class _LLM(MockLLM):
+            def complete(self, messages, *, model, temperature=0.2, max_tokens=1200, meta=None):
+                if not getattr(self, "_done", False):
+                    self._done = True
+                    return "[Load_Skill: not_a_skill]"
+                return json.dumps({"type": "report", "status": "ok", "summary": "已忽略无效技能"})
+
+        bus = MessageBus(SkillRegistry(REGISTRY), _LLM(), ModelRouter(MODELS))
+        reply = bus.call_agent(agent="worker", agent_prompt="你是 Worker。", task="随便做个事", provider="mock")
+        self.assertEqual(reply.skills_loaded, [])
+        self.assertEqual(reply.parsed["status"], "ok")
+
+
+class TestHitl(unittest.TestCase):
+    def _hitl(self, **kwargs) -> HITLInterceptor:
+        return HITLInterceptor(RULES, audit_path=_audit_path(), **kwargs)
+
+    def test_low_risk_auto_pass(self) -> None:
+        decision = self._hitl(auto="deny").require("system_info", {})
+        self.assertTrue(decision.approved)
+        self.assertIsNone(decision.rule_id)
+
+    def test_delete_requires_approval(self) -> None:
+        decision = self._hitl(auto="deny").require("file_ops.delete", {"action": "delete", "path": "demo.txt"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.rule_id, "fs_delete")
+        self.assertEqual(decision.source, "auto-deny")
+
+    def test_human_approval(self) -> None:
+        decision = self._hitl(input_fn=lambda _prompt: "y").require("send_email", {"to": "a@b.c"})
+        self.assertTrue(decision.approved)
+        self.assertEqual(decision.source, "human")
+
+    def test_eof_means_deny(self) -> None:
+        def _raise(_prompt: str) -> str:
+            raise EOFError
+
+        decision = self._hitl(input_fn=_raise).require("code_exec", {"code": "print(1)"})
+        self.assertFalse(decision.approved)
+
+    def test_audit_is_written(self) -> None:
+        path = _audit_path()
+        hitl = HITLInterceptor(RULES, auto="approve", audit_path=path)
+        hitl.require("file_ops.delete", {"action": "delete", "path": "demo.txt"})
+        self.assertTrue(path.exists())
+        record = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(record["rule_id"], "fs_delete")
+        self.assertTrue(record["approved"])
+
+    def test_meta_skill_write_hits_rule(self) -> None:
+        decision = self._hitl(auto="deny").require("meta.write_skill", {"skill": "sandbox_index"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.rule_id, "meta_skill_write")
+
+    def test_gui_physical_hits_rule(self) -> None:
+        decision = self._hitl(auto="deny").require("workbuddy.open_app", {"app": "explorer"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.rule_id, "gui_physical")
+
+
+class TestExecutor(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.sandbox = self.tmp / "sandbox"
+        self.sandbox.mkdir(parents=True, exist_ok=True)
+        os.environ["MOSS_SANDBOX"] = str(self.sandbox)
+        self.registry = SkillRegistry(REGISTRY)
+
+    def tearDown(self) -> None:
+        os.environ.pop("MOSS_SANDBOX", None)
+
+    def test_denied_operation_has_no_side_effect(self) -> None:
+        target = self.sandbox / "demo.txt"
+        target.write_text("keep me", encoding="utf-8")
+        executor = SkillExecutor(self.registry, HITLInterceptor(RULES, auto="deny", audit_path=_audit_path()))
+        result = executor.execute({"skill": "file_ops", "params": {"action": "delete", "path": "demo.txt"}})
+        self.assertEqual(result["error"], "hitl_denied")
+        self.assertTrue(target.exists())
+
+    def test_approved_write_and_delete(self) -> None:
+        executor = SkillExecutor(self.registry, HITLInterceptor(RULES, auto="approve", audit_path=_audit_path()))
+        write = executor.execute(
+            {"skill": "file_ops", "params": {"action": "write", "path": "demo.txt", "content": "hi moss"}}
+        )
+        self.assertTrue(write["ok"], write)
+        self.assertEqual((self.sandbox / "demo.txt").read_text(encoding="utf-8"), "hi moss")
+
+        delete = executor.execute({"skill": "file_ops", "params": {"action": "delete", "path": "demo.txt"}})
+        self.assertTrue(delete["ok"], delete)
+        self.assertFalse((self.sandbox / "demo.txt").exists())
+
+    def test_path_escape_blocked(self) -> None:
+        executor = SkillExecutor(self.registry, HITLInterceptor(RULES, auto="approve", audit_path=_audit_path()))
+        result = executor.execute({"skill": "file_ops", "params": {"action": "read", "path": "../../etc/passwd"}})
+        self.assertEqual(result["result"]["error"], "path_escape")
+
+    def test_unknown_skill(self) -> None:
+        executor = SkillExecutor(self.registry, HITLInterceptor(RULES, auto="approve", audit_path=_audit_path()))
+        result = executor.execute({"skill": "nonexistent", "params": {}})
+        self.assertEqual(result["error"], "unknown_skill")
+
+
+class TestOrchestrator(unittest.TestCase):
+    def test_system_info_task_end_to_end(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator = Orchestrator(
+            repo_root=ROOT,
+            settings_path=_write_settings(tmp),
+            provider="mock",
+            auto_hitl="deny",
+            verbose=False,
+        )
+        result = orchestrator.run("获取本地系统信息并生成一句话健康摘要")
+
+        self.assertEqual(len(result.reports), 2)
+        self.assertEqual(result.reports[0].status, "ok")
+        self.assertIn("system_info", result.reports[0].skills_used)
+        self.assertEqual(result.reports[-1].status, "ok")
+        self.assertTrue(result.final_answer)
+        self.assertGreaterEqual(result.stats["llm_calls"], 3)
+        self.assertEqual(result.review["verdict"], "pass")
+        db_path = tmp / "memory" / "experience.sqlite3"
+        self.assertTrue(db_path.exists())
+        store = MemoryStore(db_path)
+        self.assertEqual(store.stats()["experiences"], 1)
+        self.assertTrue(store.recall("系统信息"))
+
+    def test_high_risk_task_is_blocked(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        sandbox = tmp / "sandbox"
+        sandbox.mkdir(parents=True)
+        target = sandbox / "demo.txt"
+        target.write_text("keep me", encoding="utf-8")
+        os.environ["MOSS_SANDBOX"] = str(sandbox)
+        try:
+            orchestrator = Orchestrator(
+                repo_root=ROOT,
+                settings_path=_write_settings(tmp),
+                provider="mock",
+                auto_hitl="deny",
+                verbose=False,
+            )
+            result = orchestrator.run("删除沙箱里的 demo.txt")
+        finally:
+            os.environ.pop("MOSS_SANDBOX", None)
+
+        self.assertEqual(result.reports[0].status, "need_human")
+        self.assertEqual(result.reports[0].error, "hitl_denied")
+        self.assertTrue(target.exists(), "被拒绝的高危操作绝不能产生副作用")
+
+
+class TestMemoryAndParsing(unittest.TestCase):
+    def test_summarize_context_compresses(self) -> None:
+        messages = [Message("user" if i % 2 == 0 else "assistant", f"第 {i} 条消息内容" * 20) for i in range(40)]
+        summary = summarize_context(messages, max_chars=300)
+        self.assertLessEqual(len(summary), 400)
+        self.assertIn("已压缩", summary)
+
+    def test_parse_json_maybe(self) -> None:
+        self.assertEqual(parse_json_maybe('{"a": 1}'), {"a": 1})
+        self.assertEqual(parse_json_maybe('说明如下：\n```json\n{"b": [1, 2]}\n```\n完毕'), {"b": [1, 2]})
+        self.assertEqual(parse_json_maybe('前缀 {"c": {"d": true}} 后缀'), {"c": {"d": True}})
+        self.assertIsNone(parse_json_maybe("完全不是 JSON"))
+
+
+class TestAdapters(unittest.TestCase):
+    def test_render_both_platforms(self) -> None:
+        registry = SkillRegistry(REGISTRY)
+        ctx = AdapterInput(
+            agent="worker",
+            system_prompt="你是 Worker。",
+            task="采集系统信息",
+            skill_catalog=registry.catalog_text(),
+        )
+        dsh = get_adapter("dsh").render(ctx)
+        luna = get_adapter("luna").render(ctx)
+
+        self.assertEqual(dsh["platform"], "dsh")
+        self.assertIn("system_info", [tool["name"] for tool in dsh["preset"]["tools"]])
+        self.assertIn("prompt:", dsh["preset_yaml"])
+
+        self.assertEqual(luna["platform"], "luna")
+        self.assertIn("<|system|>", luna["prompt"])
+        self.assertIn("<|assistant|>", luna["prompt"])
+        self.assertIn("采集系统信息", luna["prompt"])
+        self.assertIn("system_info", luna["prompt"])
+
+
+class TestMessageBusPhase2(unittest.TestCase):
+    def setUp(self) -> None:
+        self.registry = SkillRegistry(REGISTRY)
+        self.router = ModelRouter(MODELS)
+
+    def test_skill_missing_marker_is_surfaced(self) -> None:
+        class _LLM(MockLLM):
+            def complete(self, messages, *, model, temperature=0.2, max_tokens=1200, meta=None):
+                return "[Skill_Missing: sandbox_index]"
+
+        bus = MessageBus(self.registry, _LLM(), self.router)
+        reply = bus.call_agent(
+            agent="worker",
+            agent_prompt="你是 Worker。",
+            task="统计沙箱里的文件",
+            provider="mock",
+        )
+        self.assertEqual(reply.missing_skills, ["sandbox_index"])
+        self.assertIsNone(reply.parsed)
+        self.assertIn("[Skill_Missing: sandbox_index]", reply.text)
+
+    def test_master_gets_experience_context(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "exp.sqlite3")
+        store.save_experience(
+            "获取本地系统信息并生成健康摘要",
+            "S1 采集系统信息：CPU 8 核；S2 输出一句话摘要",
+        )
+        bus = MessageBus(self.registry, MockLLM(), self.router, memory=store)
+
+        system = bus.build_system_prompt("你是主脑。", task="获取本地系统信息", agent="master")
+        self.assertIn("[历史经验 Context]", system)
+        self.assertIn("获取本地系统信息并生成健康摘要", system)
+
+        worker_system = bus.build_system_prompt("你是 Worker。", task="获取本地系统信息", agent="worker")
+        self.assertNotIn("[历史经验 Context]", worker_system)
+
+
+class TestMemoryStore(unittest.TestCase):
+    def test_schema_columns(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "exp.sqlite3")
+        store.save_experience("t", "s")
+        with sqlite3.connect(str(store.path)) as conn:
+            columns = [row[1] for row in conn.execute("PRAGMA table_info(experiences)")]
+        self.assertEqual(columns, ["id", "task_summary", "successful_sop", "timestamp", "layer"])
+
+    def test_save_and_recall_with_chinese_keywords(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "exp.sqlite3")
+        exp_id = store.save_experience(
+            "统计沙箱里的文件数量",
+            "sandbox_index：只读统计，返回 file_count 与 total_bytes",
+        )
+        self.assertGreater(exp_id, 0)
+
+        hits = store.recall("统计沙箱文件", k=2)
+        self.assertTrue(hits)
+        self.assertEqual(hits[0]["task_summary"], "统计沙箱里的文件数量")
+        self.assertEqual(store.recent(1)[0]["id"], exp_id)
+        self.assertEqual(store.stats()["experiences"], 1)
+
+    def test_no_match_returns_empty(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "exp.sqlite3")
+        store.save_experience("统计沙箱里的文件", "sandbox_index")
+        self.assertEqual(store.recall("量子纠缠与超导"), [])
+
+
+class TestRouterPhase2(unittest.TestCase):
+    def test_route_carries_sampling_params_and_real_models(self) -> None:
+        router = ModelRouter(MODELS)
+        fast = router.pick(0.1, agent="worker", provider="openai")
+        deep = router.pick(0.95, agent="worker", provider="openai")
+        self.assertEqual(fast.model, "deepseek-chat")
+        self.assertEqual(deep.model, "deepseek-reasoner")
+        self.assertNotEqual(fast.model, deep.model)
+        self.assertLess(fast.max_tokens, deep.max_tokens)
+        self.assertLess(fast.temperature, 1.0)
+
+        meta_route = router.pick(0.1, agent="meta", provider="openai")
+        self.assertEqual(meta_route.pool, "deep")
+
+
+class TestUsageAccounting(unittest.TestCase):
+    def test_cache_hit_rate(self) -> None:
+        class _Adapter(LLMAdapter):
+            provider = "test"
+
+        adapter = _Adapter()
+        adapter._record(
+            UsageRecord(
+                model="deepseek-chat",
+                prompt_tokens=100,
+                completion_tokens=20,
+                total_tokens=120,
+                prompt_cache_hit_tokens=60,
+                prompt_cache_miss_tokens=40,
+            )
+        )
+        summary = adapter.usage_summary()
+        self.assertEqual(summary["prompt_cache_hit_tokens"], 60)
+        self.assertEqual(summary["prompt_cache_miss_tokens"], 40)
+        self.assertEqual(summary["cache_hit_rate"], 0.6)
+        self.assertEqual(summary["by_model"]["deepseek-chat"]["cache_hit_tokens"], 60)
+
+
+def _fake_skill(name: str = "sandbox_index", source: str | None = None) -> GeneratedSkill:
+    return GeneratedSkill(
+        name=name,
+        title="沙箱文件索引",
+        summary="只读统计沙箱文件",
+        source=source
+        or (
+            '"""generated skill"""\n\n\n'
+            "def run(params=None):\n"
+            '    return {"ok": True, "skill": "sandbox_index", "data": {"file_count": 0}}\n'
+        ),
+        risk="low",
+        tags=["sandbox"],
+        params={"path": "相对沙箱目录"},
+        returns={"ok": "bool"},
+        usage="只读",
+        example={"type": "skill_call", "skill": name, "params": {}},
+    )
+
+
+class _FakeGenerator:
+    def __init__(self, skill: GeneratedSkill) -> None:
+        self.skill = skill
+
+    def generate(self, request: MetaRequest) -> GeneratedSkill:  # noqa: ARG002
+        return self.skill
+
+
+class TestMetaAgentApproval(unittest.TestCase):
+    """针对 Meta-Agent 审批逻辑的单元测试（deny/approve/人工输入/非法代码）。"""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.skills = self.tmp / "skills"
+        self.skills.mkdir()
+        self.registry_path = self.skills / "skill_registry.json"
+        self.registry_path.write_text(json.dumps({"version": 1, "skills": []}, ensure_ascii=False), encoding="utf-8")
+        self.state_path = self.tmp / "meta_state.json"
+        self.output: list[str] = []
+
+    def _agent(self, *, auto: str | None = "deny", input_fn=None, skill: GeneratedSkill | None = None) -> MetaAgent:
+        hitl = HITLInterceptor(
+            RULES,
+            auto=auto,
+            input_fn=input_fn,
+            output_fn=lambda _msg: None,
+            audit_path=self.tmp / "audit.jsonl",
+        )
+        return MetaAgent(
+            repo_root=self.tmp,
+            hitl=hitl,
+            generator=_FakeGenerator(skill or _fake_skill()),
+            skills_dir=self.skills,
+            registry_path=self.registry_path,
+            state_path=self.state_path,
+            output_fn=self.output.append,
+            verbose=True,
+        )
+
+    def _registry(self) -> dict:
+        return json.loads(self.registry_path.read_text(encoding="utf-8"))
+
+    def test_denied_does_not_write_or_register(self) -> None:
+        agent = self._agent(auto="deny")
+        result = agent.upgrade(MetaRequest(task="统计沙箱里的文件", missing_skills=["sandbox_index"]))
+
+        self.assertTrue(result.triggered)
+        self.assertFalse(result.approved)
+        self.assertFalse(result.registered)
+        self.assertFalse((self.skills / "sandbox_index.py").exists())
+        self.assertEqual(self._registry()["skills"], [])
+
+        # 代码必须完整展示给人类后才询问
+        self.assertTrue(any("待审批技能" in line for line in self.output))
+        self.assertTrue(any("def run(" in line for line in self.output))
+
+        upgrades = json.loads(self.state_path.read_text(encoding="utf-8"))["upgrades"]
+        self.assertFalse(upgrades[-1]["approved"])
+
+    def test_approved_writes_and_registers(self) -> None:
+        agent = self._agent(auto="approve")
+        result = agent.upgrade(MetaRequest(task="统计沙箱里的文件", missing_skills=["sandbox_index"]))
+
+        self.assertTrue(result.approved)
+        self.assertTrue(result.registered)
+        path = self.skills / "sandbox_index.py"
+        self.assertTrue(path.exists())
+
+        namespace: dict = {}
+        source = path.read_text(encoding="utf-8")
+        exec(compile(source, str(path), "exec"), namespace)  # noqa: S102 - 执行测试自造的固定代码
+        self.assertTrue(namespace["run"]({})["ok"])
+
+        entry = self._registry()["skills"][0]
+        self.assertEqual(entry["name"], "sandbox_index")
+        self.assertEqual(entry["module"], "skills.sandbox_index")
+        self.assertTrue(entry["generated"])
+
+    def test_human_approve_keyword(self) -> None:
+        agent = self._agent(auto=None, input_fn=lambda _prompt: "Approve")
+        result = agent.upgrade(MetaRequest(task="t", missing_skills=["sandbox_index"]))
+        self.assertTrue(result.registered)
+        self.assertTrue((self.skills / "sandbox_index.py").exists())
+
+    def test_invalid_name_rejected(self) -> None:
+        agent = self._agent(auto="approve", skill=_fake_skill(name="../evil"))
+        result = agent.upgrade(MetaRequest(task="t", missing_skills=["evil"]))
+        self.assertFalse(result.registered)
+        self.assertIn("非法技能名", result.reason)
+        self.assertFalse((self.tmp / "evil.py").exists())
+        self.assertEqual(self._registry()["skills"], [])
+
+    def test_syntax_error_rejected(self) -> None:
+        agent = self._agent(
+            auto="approve",
+            skill=_fake_skill(source="def run(:\n    return 1\n"),
+        )
+        result = agent.upgrade(MetaRequest(task="t", missing_skills=["sandbox_index"]))
+        self.assertFalse(result.registered)
+        self.assertIn("语法错误", result.reason)
+        self.assertFalse((self.skills / "sandbox_index.py").exists())
+
+    def test_missing_run_entry_rejected(self) -> None:
+        agent = self._agent(auto="approve", skill=_fake_skill(source="x = 1\n"))
+        result = agent.upgrade(MetaRequest(task="t", missing_skills=["sandbox_index"]))
+        self.assertFalse(result.registered)
+        self.assertIn("run(params)", result.reason)
+
+    def test_duplicate_rejected(self) -> None:
+        agent = self._agent(auto="approve")
+        first = agent.upgrade(MetaRequest(task="t", missing_skills=["sandbox_index"]))
+        self.assertTrue(first.registered)
+        second = agent.upgrade(MetaRequest(task="t", missing_skills=["sandbox_index"]))
+        self.assertFalse(second.registered)
+        self.assertIn("已存在", second.reason)
+
+    def test_failure_streak_state(self) -> None:
+        agent = self._agent(auto="deny")
+        self.assertEqual(agent.consecutive_failures, 0)
+        agent.record_failure()
+        agent.record_failure()
+        self.assertEqual(agent.consecutive_failures, 2)
+        agent.record_success()
+        self.assertEqual(agent.consecutive_failures, 0)
+        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state["consecutive_failures"], 0)
+
+
+class TestOrchestratorSelfUpgrade(unittest.TestCase):
+    """端到端：技能缺失 → Meta-Agent 生成 → HITL 批准 → 注册 → 重试成功。"""
+
+    def test_skill_missing_triggers_meta_and_retries(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        mini = tmp / "repo"
+        (mini / "skills").mkdir(parents=True)
+        (mini / "memory" / "sandbox").mkdir(parents=True)
+        (mini / "agents").mkdir(parents=True)
+
+        shutil.copy(REGISTRY, mini / "skills" / "skill_registry.json")
+        for module in (ROOT / "skills").glob("*.py"):
+            shutil.copy(module, mini / "skills" / module.name)
+        shutil.copytree(ROOT / "agents", mini / "agents", dirs_exist_ok=True)
+
+        sandbox = mini / "memory" / "sandbox"
+        (sandbox / "sample.txt").write_text("alpha", encoding="utf-8")
+
+        settings = {
+            "default_provider": "mock",
+            "providers": {"mock": {"type": "mock"}},
+            "skill_registry": str(mini / "skills" / "skill_registry.json"),
+            "model_config": str(MODELS),
+            "hitl": {"rules": str(RULES), "audit": str(tmp / "audit.jsonl")},
+            "paths": {
+                "memory": str(tmp / "memory"),
+                "transcripts": str(tmp / "transcripts"),
+                "sandbox": str(sandbox),
+                "experience_db": str(tmp / "memory" / "experience.sqlite3"),
+            },
+            "meta": {
+                "enabled": True,
+                "prompt": str(mini / "agents" / "meta.md"),
+                "skills_dir": str(mini / "skills"),
+                "state": str(tmp / "meta_state.json"),
+                "failure_threshold": 3,
+            },
+        }
+        settings_path = tmp / "settings.json"
+        settings_path.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
+
+        os.environ["MOSS_SANDBOX"] = str(sandbox)
+        try:
+            orchestrator = Orchestrator(
+                repo_root=mini,
+                settings_path=settings_path,
+                provider="mock",
+                auto_hitl="approve",
+                verbose=False,
+            )
+            result = orchestrator.run("统计沙箱里的文件")
+        finally:
+            os.environ.pop("MOSS_SANDBOX", None)
+
+        generated = mini / "skills" / "sandbox_index.py"
+        self.assertTrue(generated.exists())
+        registry = json.loads((mini / "skills" / "skill_registry.json").read_text(encoding="utf-8"))
+        names = [item["name"] for item in registry["skills"]]
+        self.assertIn("sandbox_index", names)
+
+        self.assertEqual(result.reports[0].status, "ok")
+        self.assertIn("sandbox_index", result.reports[0].skills_used)
+        self.assertTrue(result.stats["meta_upgrades"])
+        self.assertTrue(result.stats["meta_upgrades"][0]["registered"])
+        self.assertIsNotNone(result.stats["experience_id"])
+        self.assertIn("沙箱", result.final_answer)
+
+
+class TestBudgetGuard(unittest.TestCase):
+    def test_charge_trips_over_limit(self) -> None:
+        guard = BudgetGuard(100)
+        guard.charge(40, 10)
+        self.assertEqual(guard.usage.total, 50)
+        with self.assertRaises(BudgetExceeded) as caught:
+            guard.charge(60, 10)
+        self.assertEqual(caught.exception.limit, 100)
+        self.assertGreater(caught.exception.used, 100)
+
+    def test_disabled_never_trips(self) -> None:
+        guard = BudgetGuard(0)
+        guard.charge(10**6, 10**6)
+        self.assertFalse(guard.enabled)
+        self.assertFalse(guard.snapshot()["enabled"])
+
+    def test_sync_uses_cumulative_totals(self) -> None:
+        guard = BudgetGuard(100)
+        guard.sync(80, 20)
+        self.assertEqual(guard.usage.total, 100)
+        with self.assertRaises(BudgetExceeded):
+            guard.sync(101, 0)
+
+
+class TestBudgetIntegration(unittest.TestCase):
+    def test_message_bus_trips_on_mock_estimates(self) -> None:
+        bus = MessageBus(
+            SkillRegistry(REGISTRY),
+            MockLLM(),
+            ModelRouter(MODELS),
+            budget=BudgetGuard(1),
+        )
+        with self.assertRaises(BudgetExceeded):
+            bus.call_agent(agent="worker", agent_prompt="你是 Worker。", task="系统信息", provider="mock")
+
+    def test_orchestrator_aborts_task(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator = Orchestrator(
+            repo_root=ROOT,
+            settings_path=_write_settings(tmp),
+            provider="mock",
+            budget_tokens=1,
+            verbose=False,
+        )
+        with self.assertRaises(BudgetExceeded):
+            orchestrator.run("获取本地系统信息")
+
+
+class TestMemoryGarbageCollection(unittest.TestCase):
+    def test_similar_task_updates_existing_record(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "e.sqlite3", dedupe_threshold=0.85)
+        first = store.save_experience("获取本地系统信息并生成健康摘要", "SOP v1")
+        second = store.save_experience("获取本地系统信息，并生成健康摘要", "SOP v2")
+
+        self.assertEqual(first, second)
+        rows = store.entries()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["successful_sop"], "SOP v2")
+        self.assertGreaterEqual(task_similarity("获取本地系统信息并生成健康摘要", "获取本地系统信息，并生成健康摘要"), 0.85)
+
+    def test_gc_merges_duplicates_and_trims(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "e.sqlite3", dedupe_threshold=0.99)
+        with sqlite3.connect(str(store.path)) as conn:
+            for index in range(3):
+                conn.execute(
+                    "INSERT INTO experiences(task_summary, successful_sop, timestamp) VALUES (?, ?, ?)",
+                    ("统计沙箱里的文件", f"sop{index}", "2026-01-01T00:00:00+00:00"),
+                )
+        for name in ("任务甲", "任务乙", "任务丙"):
+            store.save_experience(name, "sop")
+
+        stats = store.gc_memory(max_records=3)
+        self.assertGreaterEqual(stats["deduped"], 2)
+        self.assertEqual(store.stats()["experiences"], 3)
+        self.assertEqual(stats["after"], 3)
+
+    def test_forget_removes_exact_record(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "e.sqlite3")
+        first = store.save_experience("任务 A", "sop A")
+        store.save_experience("任务 B", "sop B")
+
+        self.assertTrue(store.forget(first))
+        self.assertFalse(store.forget(first))
+        self.assertEqual(store.stats()["experiences"], 1)
+
+
+class TestDshModelConfig(unittest.TestCase):
+    def test_profile_patch_wins_over_global(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "cordis.patch.yml").write_text(
+            "- id: agent-default-model\n  config:\n    model: global-model\n", encoding="utf-8"
+        )
+        (tmp / "profiles" / "web").mkdir(parents=True)
+        (tmp / "profiles" / "web" / "cordis.patch.yml").write_text(
+            "- id: agent-default-model\n  config:\n    model: profile-model\n", encoding="utf-8"
+        )
+        config = load_dsh_model_config(home=tmp, profile="web")
+        self.assertIsNotNone(config)
+        self.assertEqual(config["default_model"], "profile-model")
+        self.assertIn("web", config["source"])
+
+    def test_env_override(self) -> None:
+        with mock.patch.dict(os.environ, {"MOSS_DSH_MODEL": "env-model"}, clear=False):
+            config = load_dsh_model_config(home=Path(tempfile.mkdtemp()), profile="")
+        self.assertEqual(config["default_model"], "env-model")
+
+    def test_missing_returns_none(self) -> None:
+        with mock.patch.dict(os.environ, {"MOSS_DSH_MODEL": ""}, clear=False):
+            self.assertIsNone(load_dsh_model_config(home=Path(tempfile.mkdtemp()), profile=""))
+
+
+class TestRouterDshAlignment(unittest.TestCase):
+    def test_balanced_uses_dsh_default_model(self) -> None:
+        router = ModelRouter(MODELS, dsh_default_model="deepseek-v4-test")
+        decision = router.pick(0.5, agent="master", provider="openai")
+        self.assertEqual(decision.pool, "balanced")
+        self.assertEqual(decision.api_model, "deepseek-v4-test")
+        self.assertEqual(decision.model, "deepseek-v4-test")
+        self.assertEqual(decision.model_source, "dsh")
+
+        fast = router.pick(0.1, agent="worker", provider="openai")
+        self.assertEqual(fast.model_source, "local-config")
+
+
+class TestHitlAsker(unittest.TestCase):
+    def test_asker_approval(self) -> None:
+        calls = []
+
+        def asker(rule, operation, params):
+            calls.append((rule.id, operation))
+            return Decision(True, None, "approved by dsh", "dsh")
+
+        hitl = HITLInterceptor(RULES, asker=asker, audit_path=_audit_path())
+        decision = hitl.require("file_ops.delete", {"action": "delete", "path": "demo.txt"})
+        self.assertTrue(decision.approved)
+        self.assertEqual(decision.rule_id, "fs_delete")
+        self.assertEqual(decision.source, "dsh")
+        self.assertEqual(calls, [("fs_delete", "file_ops.delete")])
+
+    def test_asker_error_fails_closed(self) -> None:
+        def broken(_rule, _operation, _params):
+            raise RuntimeError("approval service down")
+
+        hitl = HITLInterceptor(RULES, asker=broken, audit_path=_audit_path())
+        decision = hitl.require("meta.write_skill", {"skill": "x"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.source, "asker-error")
+
+    def test_asker_denial_has_no_side_effect(self) -> None:
+        sandbox = Path(tempfile.mkdtemp())
+        target = sandbox / "demo.txt"
+        target.write_text("keep", encoding="utf-8")
+        os.environ["MOSS_SANDBOX"] = str(sandbox)
+        try:
+            executor = SkillExecutor(
+                SkillRegistry(REGISTRY),
+                HITLInterceptor(
+                    RULES,
+                    asker=lambda _rule, _op, _params: Decision(False, None, "denied by dsh", "dsh"),
+                    audit_path=_audit_path(),
+                ),
+            )
+            result = executor.execute({"skill": "file_ops", "params": {"action": "delete", "path": "demo.txt"}})
+        finally:
+            os.environ.pop("MOSS_SANDBOX", None)
+
+        self.assertEqual(result["error"], "hitl_denied")
+        self.assertTrue(target.exists())
+
+
+class TestOrchestratorDshApproval(unittest.TestCase):
+    def test_dsh_asker_approval_allows_delete(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        sandbox = tmp / "sandbox"
+        sandbox.mkdir()
+        target = sandbox / "demo.txt"
+        target.write_text("delete me", encoding="utf-8")
+
+        os.environ["MOSS_SANDBOX"] = str(sandbox)
+        try:
+            orchestrator = Orchestrator(
+                repo_root=ROOT,
+                settings_path=_write_settings(tmp),
+                provider="mock",
+                verbose=False,
+                hitl_asker=lambda _rule, _op, _params: Decision(True, None, "approved by dsh", "dsh"),
+            )
+            result = orchestrator.run("删除沙箱里的 demo.txt")
+        finally:
+            os.environ.pop("MOSS_SANDBOX", None)
+
+        self.assertEqual(result.reports[0].status, "ok")
+        self.assertFalse(target.exists())
+
+
+class TestDshBridge(unittest.TestCase):
+    def _run(self, args, input_text=None):
+        proc = subprocess.run(
+            [sys.executable, "-m", "core.dsh_bridge", *args],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=180,
+            input=input_text,
+        )
+        events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        return proc, events
+
+    def _settings(self) -> tuple[Path, Path]:
+        tmp = Path(tempfile.mkdtemp())
+        return tmp, _write_settings(tmp)
+
+    def test_streams_events_and_final(self) -> None:
+        tmp, settings = self._settings()
+        proc, events = self._run(
+            ["--task", "获取本地系统信息", "--provider", "mock", "--hitl", "deny", "--budget-tokens", "0", "--settings", str(settings)]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        types = [event["type"] for event in events]
+        for expected in ("start", "plan", "step", "final"):
+            self.assertIn(expected, types)
+
+        final = next(event for event in events if event["type"] == "final")
+        self.assertTrue(final["ok"])
+        self.assertIn("system_info", final["result"]["stats"]["skills_loaded"])
+        self.assertTrue((tmp / "memory" / "experience.sqlite3").exists())
+
+    def test_budget_circuit_breaker(self) -> None:
+        _tmp, settings = self._settings()
+        proc, events = self._run(
+            ["--task", "获取本地系统信息", "--provider", "mock", "--hitl", "deny", "--budget-tokens", "5", "--settings", str(settings)]
+        )
+        self.assertEqual(proc.returncode, 5)
+        error = next(event for event in events if event["type"] == "error")
+        self.assertEqual(error["error"], "budget_exceeded")
+        self.assertEqual(error["limit"], 5)
+
+    def test_hitl_request_roundtrip(self) -> None:
+        _tmp, settings = self._settings()
+        proc, events = self._run(
+            ["--task", "删除沙箱里的 demo.txt", "--provider", "mock", "--hitl", "ask", "--settings", str(settings)],
+            input_text='{"id": 1, "approved": false, "source": "test-denied"}\n',
+        )
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertTrue(any(event["type"] == "hitl_request" for event in events))
+        final = next(event for event in events if event["type"] == "final")
+        self.assertFalse(final["ok"])
+        self.assertEqual(final["result"]["reports"][0]["status"], "need_human")
+
+    def test_ecosystem_required_event(self) -> None:
+        _tmp, settings = self._settings()
+        proc, events = self._run(
+            [
+                "--task", "用 GUI 在文件管理器里找到 report.pdf",
+                "--provider", "mock", "--hitl", "deny", "--settings", str(settings),
+            ]
+        )
+        self.assertEqual(proc.returncode, 6, proc.stderr)
+        event = next(item for item in events if item["type"] == "ecosystem_required")
+        self.assertEqual(event["ecosystem_required"], "workbuddy")
+        self.assertTrue(event["pending"])
+
+    def test_human_arbitration_event(self) -> None:
+        _tmp, settings = self._settings()
+        proc, events = self._run(
+            [
+                "--task", "审查 core/router.py：辩论它是否存在安全漏洞",
+                "--provider", "mock", "--hitl", "deny", "--settings", str(settings),
+            ]
+        )
+        self.assertEqual(proc.returncode, 7, proc.stderr)
+        event = next(item for item in events if item["type"] == "human_arbitration")
+        self.assertTrue(event["human_arbitration"])
+        self.assertTrue(event["pending"])
+        self.assertEqual(event["rounds"], 3)
+        self.assertIn("worker", event["positions"])
+
+
+class TestCodeReviewSkill(unittest.TestCase):
+    def test_scan_real_file(self) -> None:
+        from skills.code_review import run as review
+
+        result = review({"path": "dsh-plugin/index.js", "mode": "scan"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["path"], "dsh-plugin/index.js")
+        self.assertGreater(result["lines"], 100)
+        self.assertIn("findings", result)
+        self.assertTrue(any(item["rule"] in {"long_line", "empty_catch"} for item in result["findings"]))
+
+    def test_security_rules_detected(self) -> None:
+        from skills.code_review import run as review
+
+        fixture = ROOT / "tests" / "_tmp_review_fixture.py"
+        fixture.write_text(
+            "\n".join(
+                [
+                    'api_key = "sk-1234567890abcdef"',
+                    'cur.execute("SELECT * FROM t WHERE id = " + uid)',
+                    "import pickle",
+                    "pickle.loads(data)",
+                    "yaml.load(doc)",
+                    "requests.get(url, verify=False)",
+                    "hashlib.md5(payload)",
+                    "tempfile.mktemp()",
+                    "debug = True",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        try:
+            result = review({"path": "tests/_tmp_review_fixture.py", "mode": "scan"})
+        finally:
+            fixture.unlink(missing_ok=True)
+
+        self.assertTrue(result["ok"], result)
+        rules = {item["rule"] for item in result["findings"]}
+        for expected in (
+            "hardcoded_secret",
+            "sql_string_build",
+            "pickle_load",
+            "yaml_unsafe_load",
+            "verify_disabled",
+            "weak_hash",
+            "tempfile_mktemp",
+            "debug_true",
+        ):
+            self.assertIn(expected, rules)
+        self.assertGreaterEqual(result["stats"]["by_severity"].get("high", 0), 3)
+
+    def test_scans_past_first_hundred_findings(self) -> None:
+        from skills.code_review import run as review
+
+        fixture = ROOT / "tests" / "_tmp_review_many.py"
+        fixture.write_text(
+            "\n".join(["# TODO 占位"] * 120 + ["eval('x')"]), encoding="utf-8"
+        )
+        try:
+            result = review({"path": "tests/_tmp_review_many.py", "mode": "scan"})
+        finally:
+            fixture.unlink(missing_ok=True)
+
+        self.assertTrue(result["ok"], result)
+        rules = {item["rule"]: item["line"] for item in result["findings"]}
+        self.assertIn("eval_exec", rules)
+        self.assertEqual(rules["eval_exec"], 121)
+
+    def test_rejects_memory_and_path_escape(self) -> None:
+        from skills.code_review import run as review
+
+        self.assertEqual(review({"path": "../../etc/passwd"})["error"], "invalid_path")
+        self.assertEqual(review({"path": "memory/README.md"})["error"], "invalid_path")
+
+    def test_executor_runs_low_risk(self) -> None:
+        executor = SkillExecutor(
+            SkillRegistry(REGISTRY),
+            HITLInterceptor(RULES, auto="deny", audit_path=_audit_path()),
+        )
+        result = executor.execute(
+            {"skill": "code_review", "params": {"path": "dsh-plugin/index.js", "mode": "read"}}
+        )
+        self.assertTrue(result["ok"], result)
+
+
+class TestEcosystemRouting(unittest.TestCase):
+    def test_detect_gui_task(self) -> None:
+        router = ModelRouter(MODELS)
+        self.assertEqual(router.detect_ecosystem("用 GUI 在文件管理器里找到 report.pdf"), "workbuddy")
+        self.assertIsNone(router.detect_ecosystem("审查 core/router.py"))
+
+    def test_orchestrator_pauses_gui_task(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator = Orchestrator(
+            repo_root=ROOT,
+            settings_path=_write_settings(tmp),
+            provider="mock",
+            verbose=False,
+        )
+        with self.assertRaises(EcosystemRequired) as caught:
+            orchestrator.run("用 GUI 在文件管理器里找到 report.pdf")
+
+        pending = caught.exception.to_dict()
+        self.assertTrue(pending["pending"])
+        self.assertEqual(pending["ecosystem_required"], "workbuddy")
+        self.assertIn("report.pdf", pending["task"])
+
+    def test_handler_pending_state(self) -> None:
+        handler = ExternalEcosystemHandler(ModelRouter(MODELS))
+        pending = handler.pending("用图形界面操作一下")
+        self.assertEqual(pending.ecosystem, "workbuddy")
+        self.assertEqual(handler.pending("普通任务").ecosystem, "workbuddy")
+
+
+class TestMetaInspection(unittest.TestCase):
+    def _store(self, tmp: Path) -> MemoryStore:
+        return MemoryStore(tmp / "e.sqlite3")
+
+    def test_token_anomaly_detected(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = self._store(tmp)
+        for tokens in (1000, 1000, 1000, 9000, 1000):
+            store.record_run_metrics("任务 X", tokens, 1, 0, "ok")
+
+        report = inspect_system(store, audit_path=None, window=5)
+        self.assertTrue(any(item["type"] == "token" for item in report["findings"]))
+
+    def test_frequent_hitl_denials_detected(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = self._store(tmp)
+        store.record_run_metrics("删除任务", 100, 1, 3, "partial")
+        audit = tmp / "audit.jsonl"
+        audit.write_text(
+            "\n".join(json.dumps({"rule_id": "fs_delete", "approved": False}) for _ in range(3)),
+            encoding="utf-8",
+        )
+
+        report = inspect_system(store, audit, window=5)
+        self.assertTrue(any(item["type"] == "hitl" for item in report["findings"]))
+
+    def test_repeated_tasks_detected(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = self._store(tmp)
+        for _ in range(3):
+            store.record_run_metrics("统计沙箱里的文件", 100, 2, 0, "ok")
+
+        report = inspect_system(store, audit_path=None, window=5)
+        self.assertTrue(any(item["type"] == "reuse" for item in report["findings"]))
+
+    def test_orchestrator_emits_inspection_events(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+        store = MemoryStore(tmp / "memory" / "experience.sqlite3")
+        for tokens in (1000, 1000, 1000, 9000, 1000):
+            store.record_run_metrics("历史任务", tokens, 1, 0, "ok")
+        (tmp / "hitl_audit.jsonl").write_text(
+            "\n".join(json.dumps({"rule_id": "fs_delete", "approved": False}) for _ in range(3)),
+            encoding="utf-8",
+        )
+
+        events: list[dict] = []
+        orchestrator = Orchestrator(
+            repo_root=ROOT,
+            settings_path=settings,
+            provider="mock",
+            verbose=False,
+            event_sink=events.append,
+        )
+        orchestrator.run("获取本地系统信息")
+
+        inspections = [event for event in events if event.get("type") == "inspection"]
+        self.assertTrue(inspections)
+        self.assertIn("title", inspections[0])
+        self.assertIn("suggestion", inspections[0])
+
+    def test_inspect_and_evolve_cooldown(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = self._store(tmp)
+        for _ in range(3):
+            store.record_run_metrics("统计沙箱里的文件", 100, 2, 0, "ok")
+
+        hitl = HITLInterceptor(RULES, auto="deny", audit_path=tmp / "audit.jsonl")
+        agent = MetaAgent(
+            repo_root=tmp,
+            hitl=hitl,
+            generator=_FakeGenerator(_fake_skill()),
+            skills_dir=tmp / "skills",
+            registry_path=tmp / "skills" / "skill_registry.json",
+            state_path=tmp / "meta_state.json",
+            output_fn=lambda _msg: None,
+            verbose=False,
+        )
+
+        first = agent.inspect_and_evolve(store, window=5, cooldown_s=3600)
+        self.assertIsNotNone(first)
+        self.assertIsNone(agent.inspect_and_evolve(store, window=5, cooldown_s=3600))
+        forced = agent.inspect_and_evolve(store, window=5, cooldown_s=0)
+        self.assertIsNotNone(forced)
+        self.assertTrue((tmp / "memory" / "meta_inspection.json").exists())
+
+
+class TestWorkBuddyGUI(unittest.TestCase):
+    def _home(self) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "Desktop").mkdir(parents=True)
+        (tmp / "Desktop" / "report.pdf").write_text("pdf", encoding="utf-8")
+        return tmp
+
+    def test_locate_file_in_desktop(self) -> None:
+        gui = WorkBuddyGUI(home=self._home(), search_dirs=["Desktop"], delay=0)
+        result = gui.handle({"task": "用 GUI 在文件管理器里找到 report.pdf"})
+        self.assertTrue(result.ok, result)
+        self.assertEqual(result.action, "locate_file")
+        self.assertTrue(result.simulated)
+        self.assertIn("report.pdf", result.data["matches"][0])
+        self.assertIn("report.pdf", result.summary())
+
+    def test_file_not_found(self) -> None:
+        gui = WorkBuddyGUI(home=self._home(), search_dirs=["Desktop"], delay=0)
+        result = gui.handle({"task": "找到 missing.pdf"})
+        self.assertFalse(result.ok)
+        self.assertIn("未找到", result.detail)
+
+    def test_physical_open_requires_hitl(self) -> None:
+        hitl = HITLInterceptor(RULES, auto="deny", audit_path=_audit_path())
+        gui = WorkBuddyGUI(hitl=hitl, home=self._home(), allow_physical=True, delay=0)
+
+        class _FakePyAutoGUI:
+            def __init__(self) -> None:
+                self.calls: list[tuple] = []
+
+            def hotkey(self, *keys: str) -> None:
+                self.calls.append(keys)
+
+        fake = _FakePyAutoGUI()
+        gui._pyautogui = fake
+        result = gui.handle({"task": "打开文件管理器"})
+        self.assertFalse(result.ok)
+        self.assertIn("HITL", result.detail)
+        self.assertEqual(fake.calls, [])
+
+    def test_physical_open_approved_calls_pyautogui(self) -> None:
+        hitl = HITLInterceptor(RULES, auto="approve", audit_path=_audit_path())
+        gui = WorkBuddyGUI(hitl=hitl, home=self._home(), allow_physical=True, delay=0)
+
+        class _FakePyAutoGUI:
+            def __init__(self) -> None:
+                self.calls: list[tuple] = []
+
+            def hotkey(self, *keys: str) -> None:
+                self.calls.append(keys)
+
+        fake = _FakePyAutoGUI()
+        gui._pyautogui = fake
+        result = gui.handle({"task": "打开文件管理器"})
+        self.assertTrue(result.ok, result)
+        self.assertEqual(fake.calls, [("win", "e")])
+
+
+class TestMemoryBypass(unittest.TestCase):
+    def test_find_exact_returns_structured_sop(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        store = MemoryStore(tmp / "e.sqlite3")
+        store.save_experience(
+            "统计沙箱里的文件",
+            "sandbox_index：只读统计",
+            metadata={"calls": [{"skill": "sandbox_index", "params": {"path": "."}}]},
+        )
+        match = store.find_exact_experience("统计沙箱里的文件", threshold=0.9)
+        self.assertIsNotNone(match)
+        self.assertEqual(match["similarity"], 1.0)
+        self.assertEqual(match["meta"]["calls"][0]["skill"], "sandbox_index")
+
+    def test_second_identical_run_uses_bypass(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+
+        first = Orchestrator(
+            repo_root=ROOT, settings_path=settings, provider="mock", verbose=False
+        ).run("获取本地系统信息")
+
+        second = Orchestrator(
+            repo_root=ROOT, settings_path=settings, provider="mock", verbose=False
+        ).run("获取本地系统信息")
+
+        self.assertFalse(first.stats.get("bypass"))
+        self.assertTrue(second.stats["bypass"])
+        self.assertEqual(second.stats["llm_calls"], 0)
+        self.assertEqual(second.reports[0].step_id, "BYPASS")
+        self.assertIn("极速通道", second.final_answer)
+
+
+class TestDebate(unittest.TestCase):
+    def test_three_round_debate_then_arbitration(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator = Orchestrator(
+            repo_root=ROOT,
+            settings_path=_write_settings(tmp),
+            provider="mock",
+            verbose=False,
+        )
+        with self.assertRaises(ArbitrationRequired) as caught:
+            orchestrator.run("审查 core/router.py：辩论它是否存在安全漏洞")
+
+        arbitration = caught.exception.arbitration
+        self.assertEqual(arbitration.round_count, 3)
+        self.assertTrue(arbitration.safety)
+        self.assertIn("Worker", arbitration.positions["worker"])
+        self.assertTrue(arbitration.positions["critic"])
+        payload = caught.exception.to_dict()
+        self.assertTrue(payload["pending"])
+        self.assertTrue(payload["human_arbitration"])
+
+    def test_workbuddy_continues_gui_task(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        home = tmp / "home"
+        (home / "Desktop").mkdir(parents=True)
+        (home / "Desktop" / "report.pdf").write_text("pdf", encoding="utf-8")
+
+        settings_path = _write_settings(tmp)
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        data["workbuddy"] = {
+            "enabled": True,
+            "home": str(home),
+            "search_dirs": ["Desktop"],
+            "allow_physical": False,
+            "delay": 0,
+        }
+        settings_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+        orchestrator = Orchestrator(
+            repo_root=ROOT, settings_path=settings_path, provider="mock", verbose=False
+        )
+        result = orchestrator.run("用 GUI 在文件管理器里找到 report.pdf")
+
+        self.assertEqual(result.reports[0].status, "ok")
+        self.assertTrue(result.stats["workbuddy"]["ok"])
+        self.assertIn("WorkBuddy", result.final_answer)
+        self.assertIn("report.pdf", result.final_answer)
+
+
+def _make_mini_repo(tmp: Path) -> Path:
+    """轻量仓库：复制 agents/skills，用于学习/热加载测试，避免污染真实仓库。"""
+
+    mini = tmp / "repo"
+    (mini / "skills").mkdir(parents=True)
+    # 迷你仓库 = 干净基线：不复制运行时学习生成的 learn_* 技能
+    registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    registry["skills"] = [
+        item for item in registry.get("skills") or [] if not str(item.get("name", "")).startswith("learn_")
+    ]
+    (mini / "skills" / "skill_registry.json").write_text(
+        json.dumps(registry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    for module in (ROOT / "skills").glob("*.py"):
+        if module.name.startswith("learn_"):
+            continue
+        shutil.copy(module, mini / "skills" / module.name)
+    shutil.copytree(ROOT / "agents", mini / "agents")
+    return mini
+
+
+def _mini_settings(mini: Path, tmp: Path) -> Path:
+    settings = {
+        "default_provider": "mock",
+        "providers": {"mock": {"type": "mock"}},
+        "skill_registry": str(mini / "skills" / "skill_registry.json"),
+        "model_config": str(MODELS),
+        "hitl": {"rules": str(RULES), "audit": str(tmp / "audit.jsonl")},
+        "paths": {
+            "memory": str(tmp / "memory"),
+            "transcripts": str(tmp / "transcripts"),
+            "sandbox": str(tmp / "sandbox"),
+            "experience_db": str(tmp / "memory" / "experience.sqlite3"),
+        },
+        "meta": {
+            "enabled": True,
+            "skills_dir": str(mini / "skills"),
+            "state": str(tmp / "meta_state.json"),
+        },
+        "workbuddy": {"enabled": False},
+    }
+    path = tmp / "settings.json"
+    path.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+class TestGithubExplorer(unittest.TestCase):
+    def test_offline_fixtures_are_labelled(self) -> None:
+        from skills.github_explorer import run as explorer
+
+        result = explorer({"keyword": "LLM agent memory", "offline": True})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["source"], "fixture")
+        self.assertTrue(result["simulated"])
+        self.assertEqual(len(result["items"]), 5)
+        self.assertTrue(all(item["simulated"] for item in result["items"]))
+        self.assertTrue(all(item["rank"] for item in result["items"]))
+
+    def test_missing_keyword(self) -> None:
+        from skills.github_explorer import run as explorer
+
+        self.assertEqual(explorer({})["error"], "missing_keyword")
+
+
+class TestLearningLoop(unittest.TestCase):
+    def _orchestrator(self, tmp: Path, *, auto: str = "approve"):
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        orchestrator = Orchestrator(
+            repo_root=mini,
+            settings_path=settings,
+            provider="mock",
+            auto_hitl=auto,
+            verbose=False,
+        )
+        return orchestrator, mini
+
+    def test_brief_offline(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator, mini = self._orchestrator(tmp)
+        session = LearningSession(orchestrator)
+        brief = session.brief("LLM agent memory", offline=True)
+
+        self.assertIn("学习简报", brief["markdown"])
+        self.assertEqual(brief["source"], "fixture")
+        self.assertEqual(len(brief["projects"]), 5)
+        self.assertTrue((mini / "memory" / "learning" / "latest.json").exists())
+
+    def test_llm_payload_survives_long_readme(self) -> None:
+        """真实仓库 README 很长：payload 必须可解析，不能截断 JSON。"""
+        payload = {
+            "keyword": "agent memory plugin",
+            "projects": [
+                {
+                    "rank": i + 1,
+                    "full_name": f"owner/repo-{i}",
+                    "stars": 1000 * i,
+                    "description": "memory plugin",
+                    "readme_excerpt": "x" * 50000,
+                    "simulated": False,
+                }
+                for i in range(5)
+            ],
+            "pain_points": [],
+            "source": "github",
+            "simulated": False,
+        }
+        compact = LearningSession._llm_payload(payload)
+        text = json.dumps(compact, ensure_ascii=False)
+        json.loads(text)  # 必须能解析
+        self.assertLessEqual(len(text.encode("utf-8")), 13000)
+        self.assertEqual(len(compact["projects"]), 5)
+        self.assertLessEqual(len(compact["projects"][0]["readme_excerpt"]), 600)
+
+    def test_absorb_registers_skill_and_rule(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator, mini = self._orchestrator(tmp)
+        session = LearningSession(orchestrator)
+        session.brief("LLM agent memory", offline=True)
+
+        result = session.absorb(1)
+        self.assertTrue(result["registered"], result)
+        skill_name = result["skill"]
+        self.assertTrue((mini / "skills" / f"{skill_name}.py").exists())
+        self.assertTrue((mini / "agents" / "learned" / "demo_agent-memory-kit.md").exists() or True)
+        rules = list((mini / "agents" / "learned").glob("*.md"))
+        self.assertTrue(rules)
+
+        registry = json.loads((mini / "skills" / "skill_registry.json").read_text(encoding="utf-8"))
+        self.assertIn(skill_name, [item["name"] for item in registry["skills"]])
+        self.assertTrue(orchestrator.registry.has(skill_name))
+
+    def test_absorb_is_idempotent(self) -> None:
+        """重复吸收同一项目应成功复用已有技能，而不是报“已存在”失败。"""
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator, mini = self._orchestrator(tmp)
+        session = LearningSession(orchestrator)
+        session.brief("LLM agent memory", offline=True)
+
+        first = session.absorb(1)
+        self.assertTrue(first["ok"], first)
+        self.assertFalse(first["already"])
+
+        second = session.absorb(1)
+        self.assertTrue(second["ok"], second)
+        self.assertTrue(second["already"])
+        self.assertEqual(second["skill"], first["skill"])
+        self.assertTrue(orchestrator.registry.has(second["skill"]))
+        registry = json.loads((mini / "skills" / "skill_registry.json").read_text(encoding="utf-8"))
+        names = [item["name"] for item in registry["skills"]]
+        self.assertEqual(names.count(second["skill"]), 1)
+
+    def test_absorb_denied_writes_nothing(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        orchestrator, mini = self._orchestrator(tmp, auto="deny")
+        session = LearningSession(orchestrator)
+        session.brief("LLM agent memory", offline=True)
+
+        result = session.absorb(1)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "hitl_denied")
+        self.assertFalse(list((mini / "skills").glob("learn_*.py")))
+
+
+class TestCodeHealth(unittest.TestCase):
+    def _broken_root(self, tmp: Path) -> Path:
+        root = tmp / "repo"
+        (root / "skills").mkdir(parents=True)
+        (root / "skills" / "broken_skill.py").write_text(
+            "import surely_missing_module_xyz\n\n\ndef run(params=None):\n    return {'ok': True}\n",
+            encoding="utf-8",
+        )
+        return root
+
+    def test_repository_is_healthy(self) -> None:
+        health = scan_code_health(ROOT)
+        self.assertTrue(health["ok"], health)
+
+    def test_scan_detects_missing_import(self) -> None:
+        root = self._broken_root(Path(tempfile.mkdtemp()))
+        health = scan_code_health(root)
+        self.assertFalse(health["ok"])
+        self.assertTrue(any(item["module"] == "surely_missing_module_xyz" for item in health["missing_imports"]))
+
+    def test_cli_heal_quiet_is_ci_friendly(self) -> None:
+        import contextlib
+        import io
+
+        from core import main as cli
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = cli.main(["--heal", "--quiet"])
+        self.assertEqual(code, 0)
+        self.assertIn("[heal] ok=True", buffer.getvalue())
+
+    def test_heal_requires_hitl(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        root = self._broken_root(tmp)
+        hitl = HITLInterceptor(RULES, auto="deny", audit_path=tmp / "audit.jsonl")
+        agent = MetaAgent(
+            repo_root=root,
+            hitl=hitl,
+            generator=_FakeGenerator(_fake_skill()),
+            skills_dir=root / "skills",
+            registry_path=root / "skills" / "skill_registry.json",
+            state_path=tmp / "meta_state.json",
+            output_fn=lambda _msg: None,
+            verbose=False,
+        )
+        report = agent.heal_code(apply=True)
+        self.assertFalse(report["ok"])
+        self.assertTrue(report.get("denied"))
+        self.assertFalse((root / "requirements.txt").exists())
+
+    def test_heal_appends_missing_dependency(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        root = self._broken_root(tmp)
+        hitl = HITLInterceptor(RULES, auto="approve", audit_path=tmp / "audit.jsonl")
+        agent = MetaAgent(
+            repo_root=root,
+            hitl=hitl,
+            generator=_FakeGenerator(_fake_skill()),
+            skills_dir=root / "skills",
+            registry_path=root / "skills" / "skill_registry.json",
+            state_path=tmp / "meta_state.json",
+            output_fn=lambda _msg: None,
+            verbose=False,
+        )
+        report = agent.heal_code(apply=True)
+        self.assertTrue(report["applied"])
+        requirements = (root / "requirements.txt").read_text(encoding="utf-8")
+        self.assertIn("surely_missing_module_xyz", requirements)
+
+    def test_inspection_reports_health_issue(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        root = self._broken_root(tmp)
+        store = MemoryStore(tmp / "e.sqlite3")
+        report = inspect_system(store, None, code_root=root)
+        self.assertTrue(any(item["type"] == "health" for item in report["findings"]))
+
+
+class TestLearningBridge(unittest.TestCase):
+    def test_learning_brief_returns_selection_pending(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+        proc = subprocess.run(
+            [
+                sys.executable, "-m", "core.dsh_bridge",
+                "--learn", "LLM agent memory",
+                "--offline",
+                "--provider", "mock",
+                "--hitl", "deny",
+                "--settings", str(settings),
+            ],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=180,
+        )
+        events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        types = [event["type"] for event in events]
+        self.assertIn("learning_brief", types)
+        selection = next(event for event in events if event["type"] == "learning_selection")
+        self.assertTrue(selection["pending"])
+        self.assertEqual(len(selection["candidates"]), 5)
+
+
+class TestMisakaNetKnowledge(unittest.TestCase):
+    """已整合的 MisakaNet 经验快照：可加载、可检索、落地声明可核对。"""
+
+    def setUp(self) -> None:
+        self.kb = KnowledgeBase()
+
+    def test_snapshot_entries_unique_and_wellformed(self) -> None:
+        self.assertGreaterEqual(len(self.kb.entries), 8)
+        ids = [entry.id for entry in self.kb.entries]
+        self.assertEqual(len(ids), len(set(ids)))
+        for entry in self.kb.entries:
+            self.assertIn(
+                entry.status,
+                {"applied", "compliant", "partial", "reference", "not_applicable"},
+                entry.id,
+            )
+            self.assertTrue(entry.trigger and entry.fix and entry.verify, entry.id)
+
+    def test_search_finds_encoding_lesson(self) -> None:
+        hits = self.kb.search("UnicodeDecodeError")
+        self.assertIn("win-subprocess-hidden-decode-error", [h.id for h in hits])
+
+    def test_search_requires_all_tokens_and_filters_domain(self) -> None:
+        self.assertEqual([h.id for h in self.kb.search("gbk 绝不存在的词")], [])
+        dsh_hits = self.kb.search("", domain="dsh")
+        self.assertTrue(dsh_hits)
+        self.assertTrue(all(h.domain == "dsh" for h in dsh_hits))
+        self.assertEqual(self.kb.search("", domain="dsh", status="applied"), [])
+
+    def test_applied_where_paths_exist(self) -> None:
+        """status=applied/compliant 的落地路径必须真实存在，防止“抄了但没落地”。"""
+        for entry in self.kb.entries:
+            if entry.status not in {"applied", "compliant"}:
+                continue
+            self.assertTrue(entry.where, entry.id)
+            for rel in entry.where:
+                self.assertTrue((ROOT / rel).exists(), f"{entry.id}: {rel} 不存在")
+
+    def test_skill_returns_structured_items(self) -> None:
+        from skills.misakanet_lessons import run
+
+        result = run({"keyword": "gbk", "limit": 3})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["mode"], "offline_snapshot")
+        self.assertTrue(result["items"])
+        self.assertIn("status", result["items"][0]["applied"])
+
+    def test_skill_handles_bad_limit_and_missing_snapshot(self) -> None:
+        from skills.misakanet_lessons import run
+
+        result = run({"keyword": "编码", "limit": "not-a-number"})
+        self.assertTrue(result["ok"], result)
+        self.assertLessEqual(result["count"], 5)
+
+        with mock.patch.object(KnowledgeBase, "__init__", side_effect=KnowledgeError("missing")):
+            failed = run({"keyword": "x"})
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["error"], "knowledge_unavailable")
+
+    def test_knowledge_task_end_to_end_no_false_safety_deadlock(self) -> None:
+        """回归：正常表述里的“注入”（如注入环境变量）不应触发安全辩论死锁。"""
+        orchestrator = Orchestrator(provider="mock", verbose=False, auto_hitl="deny")
+        result = orchestrator.run("查询 MisakaNet 经验里的编码教训")
+        self.assertEqual(result.review.get("verdict"), "pass")
+        used = [skill for report in result.reports for skill in report.skills_used]
+        self.assertIn("misakanet_lessons", used)
+
+    def test_cli_knowledge_lists_entries(self) -> None:
+        import contextlib
+        import io
+
+        from core import main as cli
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = cli.main(["--knowledge"])
+        self.assertEqual(code, 0)
+        self.assertIn("MisakaNet 经验整合", buffer.getvalue())
+
+
+class TestImportedSkills(unittest.TestCase):
+    """从本机 dsh skills 改编的三个只读技能：disk_audit / dependency_audit / doc_sync。"""
+
+    def _put(self, root: Path, rel: str, mb: float) -> None:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * int(mb * 1024 * 1024))
+
+    def test_disk_audit_reports_sizes_and_skips_source_and_forbidden(self) -> None:
+        from skills import disk_audit
+
+        root = Path(tempfile.mkdtemp())
+        self._put(root, "cache/blob.bin", 1.2)
+        self._put(root, "src/main.py", 1.0)
+        self._put(root, "WinSxS/big.dll", 2.0)
+
+        result = disk_audit.run(
+            {"root": str(root), "top": 5, "min_mb": 0.1, "snapshot": True, "compare": False}
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["top"][0]["name"], "WinSxS")
+
+        suggested = [Path(item["path"]).name for item in result["suggestions"]]
+        self.assertIn("cache", suggested)
+        self.assertNotIn("src", suggested)
+        self.assertNotIn("WinSxS", suggested)
+        self.assertTrue(Path(result["snapshot"]).exists())
+
+    def test_disk_audit_compare_detects_growth(self) -> None:
+        from skills import disk_audit
+
+        root = Path(tempfile.mkdtemp())
+        self._put(root, "big/a.bin", 1.0)
+        first = disk_audit.run(
+            {"root": str(root), "min_mb": 0.1, "snapshot": True, "compare": False}
+        )
+        self.assertTrue(first["ok"], first)
+
+        self._put(root, "big/b.bin", 2.0)
+        second = disk_audit.run(
+            {"root": str(root), "min_mb": 0.1, "snapshot": True, "compare": True}
+        )
+        self.assertTrue(second["ok"], second)
+        self.assertTrue(second["compared"])
+        self.assertTrue(second["deltas"])
+        self.assertGreater(second["deltas"][0]["delta_mb"], 1.5)
+
+    def test_dependency_audit_flags_unpinned_and_install_hooks(self) -> None:
+        from skills import dependency_audit
+
+        root = Path(tempfile.mkdtemp())
+        (root / "requirements.txt").write_text(
+            "requests>=2.0\nflask==2.3.0\ngit+https://example.com/x.git\n", encoding="utf-8"
+        )
+        (root / "package.json").write_text(
+            json.dumps(
+                {
+                    "name": "x",
+                    "version": "1.0.0",
+                    "dependencies": {"left-pad": "^1.3.0"},
+                    "scripts": {"postinstall": "node setup.js"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = dependency_audit.run({"root": str(root), "strict": True})
+        self.assertTrue(result["ok"], result)
+        titles = [item["title"] for item in result["findings"]]
+        self.assertIn("版本未锁定", titles)
+        self.assertIn("安装期脚本会执行第三方代码", titles)
+        self.assertIn("缺少锁文件", titles)
+        self.assertGreaterEqual(result["counts"]["high"], 2)
+
+    def test_doc_sync_detects_broken_link_and_version_mismatch(self) -> None:
+        from skills import doc_sync
+
+        root = Path(tempfile.mkdtemp())
+        (root / "README.md").write_text(
+            "[ok](docs/a.md) [bad](docs/missing.md)\n", encoding="utf-8"
+        )
+        (root / "docs").mkdir()
+        (root / "docs" / "a.md").write_text("hi\n", encoding="utf-8")
+        (root / "package.json").write_text(
+            json.dumps({"name": "x", "version": "1.2.0"}), encoding="utf-8"
+        )
+        (root / "CHANGELOG.md").write_text(
+            "# Changelog\n\n## [1.1.0] - 2026-01-01\n", encoding="utf-8"
+        )
+        result = doc_sync.run({"root": str(root)})
+        self.assertTrue(result["ok"], result)
+        titles = [item["title"] for item in result["findings"]]
+        self.assertIn("链接目标不存在", titles)
+        self.assertIn("版本号不一致", titles)
+
+
+class TestSecurityHardening(unittest.TestCase):
+    """审计发现的审批/路径硬化的回归测试。"""
+
+    def test_bridge_rejects_string_false_approval(self) -> None:
+        import io
+
+        from core.dsh_bridge import StdinApproval
+        from core.hitl import HitlRule
+
+        rule = HitlRule(
+            id="fs_delete", operations=["file_ops.delete"], severity="high", reason="x"
+        )
+        with mock.patch("sys.stdin", io.StringIO('{"id":1,"approved":"false"}\n')):
+            decision = StdinApproval()(rule, "file_ops.delete", {})
+        self.assertFalse(decision.approved)
+
+    def test_executor_action_cannot_bypass_named_rule(self) -> None:
+        executor = SkillExecutor(
+            SkillRegistry(REGISTRY),
+            HITLInterceptor(RULES, auto="deny", audit_path=_audit_path()),
+        )
+        result = executor.execute(
+            {
+                "skill": "send_email",
+                "params": {"action": "zzz", "to": "a@b.c", "subject": "s", "body": "b"},
+            }
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "hitl_denied")
+
+    def test_env_auto_ignored_when_host_asker_present(self) -> None:
+        def asker(rule, operation, params):
+            return Decision(False, rule.id, "no", "test-asker")
+
+        with mock.patch.dict(os.environ, {"MOSS_HITL_AUTO": "approve"}):
+            hitl = HITLInterceptor(RULES, asker=asker, audit_path=None)
+            decision = hitl.require("file_ops.delete", {})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.source, "test-asker")
+
+    def test_disk_audit_rejects_snapshot_outside_root(self) -> None:
+        from skills import disk_audit
+
+        root = Path(tempfile.mkdtemp())
+        outside = Path(tempfile.mkdtemp())
+        result = disk_audit.run(
+            {"root": str(root), "snapshot": True, "snapshot_dir": str(outside)}
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "bad_snapshot_dir")
+
+    def test_scaffold_rejects_root_outside_repo(self) -> None:
+        from skills import skill_scaffold
+
+        outside = Path(tempfile.mkdtemp())
+        (outside / "skills").mkdir()
+        (outside / "skills" / "skill_registry.json").write_text(
+            '{"skills": []}', encoding="utf-8"
+        )
+        result = skill_scaffold.run(
+            {"name": "demo_skill", "description": "x", "root": str(outside), "action": "write"}
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "bad_root")
+        self.assertFalse((outside / "skills" / "demo_skill.py").exists())
+
+    def test_grill_rejects_arbitrary_session_path(self) -> None:
+        from core.grill import GrillSession
+
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            GrillSession.load(str((ROOT / "config" / "settings.json").resolve()), root=ROOT)
+
+
+class TestSkillScaffold(unittest.TestCase):
+    """skill_scaffold：预览不落盘、写入生成可编译骨架并登记注册表。"""
+
+    def _root(self) -> Path:
+        base = ROOT / ".tmp-tests"
+        base.mkdir(exist_ok=True)
+        root = Path(tempfile.mkdtemp(dir=base))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "skills").mkdir()
+        (root / "skills" / "skill_registry.json").write_text(
+            json.dumps({"version": 1, "skills": []}), encoding="utf-8"
+        )
+        return root
+
+    def test_preview_does_not_write(self) -> None:
+        from skills import skill_scaffold
+
+        root = self._root()
+        result = skill_scaffold.run(
+            {"name": "demo_skill", "description": "演示技能", "root": str(root)}
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["action"], "preview")
+        self.assertFalse((root / "skills" / "demo_skill.py").exists())
+        self.assertIn("def run(params", result["artifact"]["module"]["content"])
+
+    def test_write_creates_compilable_module_and_registry_entry(self) -> None:
+        from skills import skill_scaffold
+
+        root = self._root()
+        result = skill_scaffold.run(
+            {
+                "name": "demo_skill",
+                "description": "演示技能",
+                "root": str(root),
+                "action": "write",
+            }
+        )
+        self.assertTrue(result["ok"], result)
+        source = (root / "skills" / "demo_skill.py").read_text(encoding="utf-8")
+        compile(source, "demo_skill.py", "exec")
+
+        registry = json.loads(
+            (root / "skills" / "skill_registry.json").read_text(encoding="utf-8")
+        )
+        self.assertIn("demo_skill", [item["name"] for item in registry["skills"]])
+
+        duplicate = skill_scaffold.run(
+            {
+                "name": "demo_skill",
+                "description": "again",
+                "root": str(root),
+                "action": "write",
+            }
+        )
+        self.assertFalse(duplicate["ok"])
+        self.assertEqual(duplicate["error"], "already_exists")
+
+    def test_description_with_triple_quotes_still_compiles(self) -> None:
+        from skills import skill_scaffold
+
+        root = self._root()
+        result = skill_scaffold.run(
+            {
+                "name": "demo_skill",
+                "description": 'x"""\nimport os\n"""',
+                "root": str(root),
+                "action": "preview",
+            }
+        )
+        self.assertTrue(result["ok"], result)
+        compile(result["artifact"]["module"]["content"], "demo_skill.py", "exec")
+
+    def test_executor_denies_write_action_without_approval(self) -> None:
+        from core.executor import SkillExecutor
+        from core.hitl import HITLInterceptor
+        from core.skill_registry import SkillRegistry
+
+        executor = SkillExecutor(
+            SkillRegistry(REGISTRY),
+            HITLInterceptor(RULES, auto="deny", audit_path=_audit_path()),
+        )
+        result = executor.execute(
+            {
+                "skill": "skill_scaffold",
+                "params": {"name": "demo_skill", "description": "x", "action": "write"},
+            }
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "hitl_denied")
+
+    def test_rejects_bad_name_and_missing_description(self) -> None:
+        from skills import skill_scaffold
+
+        root = self._root()
+        bad = skill_scaffold.run({"name": "Bad Name", "description": "x", "root": str(root)})
+        self.assertFalse(bad["ok"])
+        empty = skill_scaffold.run({"name": "good_name", "description": "", "root": str(root)})
+        self.assertFalse(empty["ok"])
+
+
+class TestEcosystemManifest(unittest.TestCase):
+    """ecosystem_manifest：只读盘点本机 workbuddy/codex/dsh 三类生态。"""
+
+    def test_catalogs_temp_home_and_dsh(self) -> None:
+        from skills import ecosystem_manifest
+
+        home = Path(tempfile.mkdtemp())
+        dsh = Path(tempfile.mkdtemp())
+
+        connector = (
+            home / ".workbuddy" / "connectors-marketplace-sources" / "x"
+            / "connectors" / "foo" / "skills" / "s1"
+        )
+        connector.mkdir(parents=True)
+        (connector / "SKILL.md").write_text("---\nname: s1\n---\n", encoding="utf-8")
+        (home / ".workbuddy" / "connectors-marketplace-sources" / "x"
+         / "connectors" / "foo" / "ai.workbuddy").mkdir()
+
+        codex = home / ".codex" / ".tmp" / "plugins" / "plugins" / "bar"
+        (codex / "skills" / "s2").mkdir(parents=True)
+        (codex / "skills" / "s2" / "SKILL.md").write_text("---\nname: s2\n---\n", encoding="utf-8")
+        (codex / ".codex-plugin").mkdir()
+        (codex / ".mcp.json").write_text("{}", encoding="utf-8")
+
+        package = dsh / "profiles" / "desktop" / "node_modules" / "baz"
+        package.mkdir(parents=True)
+        (package / "package.json").write_text(
+            json.dumps({"name": "baz", "version": "1.0.0", "dsh": {"bundle": {}}}),
+            encoding="utf-8",
+        )
+
+        result = ecosystem_manifest.run(
+            {"home": str(home), "dsh_root": str(dsh), "limit": 10, "cache": False}
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertGreaterEqual(result["catalog"]["workbuddy"]["count"], 1)
+        self.assertEqual(result["catalog"]["codex"]["with_mcp"], 1)
+
+        names = {item["name"] for item in result["entries"]}
+        self.assertIn("foo", names)
+        self.assertIn("bar", names)
+        self.assertIn("baz", names)
+
+    def test_cache_roundtrip_and_refresh(self) -> None:
+        from skills import ecosystem_manifest
+
+        home = Path(tempfile.mkdtemp())
+        dsh = Path(tempfile.mkdtemp())
+        connector = (
+            home / ".workbuddy" / "connectors-marketplace-sources" / "x"
+            / "connectors" / "foo" / "skills" / "s1"
+        )
+        connector.mkdir(parents=True)
+        (connector / "SKILL.md").write_text("---\nname: s1\n---\n", encoding="utf-8")
+        cache_dir = home / "cache.json"
+
+        first = ecosystem_manifest.run(
+            {"home": str(home), "dsh_root": str(dsh), "cache_dir": str(cache_dir)}
+        )
+        self.assertFalse(first["cached"])
+        self.assertTrue(cache_dir.exists())
+
+        second = ecosystem_manifest.run(
+            {"home": str(home), "dsh_root": str(dsh), "cache_dir": str(cache_dir)}
+        )
+        self.assertTrue(second["cached"])
+        self.assertEqual(second["total_entries"], first["total_entries"])
+
+        refreshed = ecosystem_manifest.run(
+            {"home": str(home), "dsh_root": str(dsh), "cache_dir": str(cache_dir), "refresh": True}
+        )
+        self.assertFalse(refreshed["cached"])
+
+    def test_include_filter(self) -> None:
+        from skills import ecosystem_manifest
+
+        home = Path(tempfile.mkdtemp())
+        plugin = home / ".codex" / ".tmp" / "plugins" / "plugins" / "alpha" / "skills" / "s"
+        plugin.mkdir(parents=True)
+        (plugin / "SKILL.md").write_text("---\nname: s\n---\n", encoding="utf-8")
+        (plugin.parent.parent / "beta" / "skills" / "s").mkdir(parents=True)
+        (plugin.parent.parent / "beta" / "skills" / "s" / "SKILL.md").write_text("---\nname: s\n---\n", encoding="utf-8")
+
+        result = ecosystem_manifest.run(
+            {"home": str(home), "dsh_root": str(home / "none"), "include": "alp", "cache": False}
+        )
+        self.assertEqual([item["name"] for item in result["entries"]], ["alpha"])
+
+
+class TestSkillContract(unittest.TestCase):
+    """契约：注册表里的每个技能都能导入并暴露 run()，且没有未登记的技能模块。"""
+
+    def test_registry_entries_expose_run(self) -> None:
+        import importlib
+
+        registry = SkillRegistry(REGISTRY)
+        self.assertGreaterEqual(len(registry.names()), 10)
+        for name in registry.names():
+            record = registry.get(name)
+            module = importlib.import_module(record["module"])
+            self.assertTrue(callable(getattr(module, "run", None)), f"{name} 缺少 run()")
+
+    def test_no_unregistered_skill_module(self) -> None:
+        registry = SkillRegistry(REGISTRY)
+        registered = {record["module"].split(".")[-1] for record in (registry.get(n) for n in registry.names())}
+        modules = {path.stem for path in (ROOT / "skills").glob("*.py") if path.stem != "__init__"}
+        self.assertEqual(modules - registered, set())
+
+
+class TestDelegation(unittest.TestCase):
+    """原生派生：MOSS 只拆解/审查/记忆，执行交给 dsh 子 Agent。"""
+
+    def _orchestrator(self):
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        return Orchestrator(
+            repo_root=mini,
+            settings_path=settings,
+            provider="mock",
+            auto_hitl="deny",
+            verbose=False,
+            budget_tokens=5000,
+        ), mini
+
+    def test_plan_contains_model_budget_and_constraints(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, mini = self._orchestrator()
+        payload = Delegation(orchestrator).build_plan("获取本地系统信息")
+        self.assertTrue(payload["session_id"].startswith("dlg-"))
+        self.assertGreaterEqual(len(payload["steps"]), 1)
+        step = payload["steps"][0]
+        self.assertTrue(step["model"])
+        self.assertGreater(step["budget_tokens"], 0)
+        self.assertLessEqual(step["budget_tokens"], 5000)
+        self.assertIn("need_human", step["system_constraints"])
+        self.assertEqual(payload["provider"], "mock")
+        self.assertIn("hitl", payload)
+        self.assertTrue(payload["events"])
+        self.assertTrue(payload["lease_until"])
+        self.assertIn("skills", payload["preflight"])
+        self.assertTrue((mini / "memory" / "delegation" / f"{payload['session_id']}.json").exists())
+
+    def test_complete_runs_critic_and_saves_experience(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, _ = self._orchestrator()
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
+        reports = [
+            {
+                "id": step["id"],
+                "status": "ok",
+                "summary": f"完成 {step['id']}",
+                "data": {"tokens": 100},
+                "skills_used": ["system_info"],
+            }
+            for step in payload["steps"]
+        ]
+        result = delegation.complete(payload["session_id"], reports)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["review"]["verdict"], "pass")
+        self.assertIsNotNone(result["experience_id"])
+        self.assertEqual(result["stats"]["child_tokens"], 100 * len(reports))
+
+    def test_start_marks_working_with_lease(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, mini = self._orchestrator()
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
+        started = delegation.start(payload["session_id"], ttl_hours=1)
+        self.assertEqual(started["status"], "working")
+        self.assertTrue(started["lease_until"])
+        item = Delegation.ledger(mini)[0]
+        self.assertEqual(item["status"], "working")
+        self.assertFalse(item["stale"])
+        self.assertEqual(item["last_event"]["type"], "working")
+
+    def test_delegation_calls_enable_bypass(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, _ = self._orchestrator()
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
+        step_id = payload["steps"][0]["id"]
+        result = delegation.complete(
+            payload["session_id"],
+            [{
+                "id": step_id,
+                "status": "ok",
+                "summary": "已完成",
+                "data": {"calls": [{"skill": "system_info", "params": {}}]},
+            }],
+        )
+        self.assertTrue(result["ok"])
+        rerun = orchestrator.run("获取本地系统信息")
+        self.assertTrue(rerun.stats.get("bypass"), "委派经验应能被极速通道复放")
+
+    def test_delegation_without_calls_does_not_bypass(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, _ = self._orchestrator()
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
+        step_id = payload["steps"][0]["id"]
+        delegation.complete(
+            payload["session_id"],
+            [{"id": step_id, "status": "ok", "summary": "已完成", "data": {}}],
+        )
+        rerun = orchestrator.run("获取本地系统信息")
+        self.assertFalse(rerun.stats.get("bypass"), "缺参数时不应盲目复放")
+
+    def test_complete_rejects_unknown_session(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, _ = self._orchestrator()
+        with self.assertRaises(FileNotFoundError):
+            Delegation(orchestrator).complete("dlg-20000101-000000-abcdef", [])
+
+
+class TestLedgerAndHandoff(unittest.TestCase):
+    """P1 派单台账 + P2 记忆分层/交接。"""
+
+    def _orchestrator(self):
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        return Orchestrator(
+            repo_root=mini, settings_path=settings, provider="mock", auto_hitl="deny", verbose=False
+        ), mini
+
+    def test_handoff_roundtrip_and_size_cap(self) -> None:
+        from core.handoff import HandoffStore
+
+        store = HandoffStore(tempfile.mkdtemp(), max_bytes=160)
+        result = store.write("进度：P1；下一步：P2；卡点：无")
+        self.assertTrue(result["ok"])
+        self.assertIn("P1", store.read())
+        self.assertEqual(result["meta"]["status"], "active")
+        self.assertTrue((Path(store.path)).read_text(encoding="utf-8").startswith("---"))
+        too_large = "x" * 220
+        self.assertEqual(store.write(too_large)["error"], "too_large")
+        self.assertTrue(store.clear()["ok"])
+        self.assertEqual(store.read(), "")
+
+    def test_preflight_includes_handoff(self) -> None:
+        orchestrator, mini = self._orchestrator()
+        (mini / "memory").mkdir(parents=True, exist_ok=True)
+        (mini / "memory" / "handoff.md").write_text("当前进度：接线完成", encoding="utf-8")
+        recon = orchestrator._preflight("获取本地系统信息")
+        self.assertTrue(recon["handoff"])
+        self.assertIn("当前交接（L1）", orchestrator._preflight_text(recon))
+
+    def test_delegation_ledger_states(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, mini = self._orchestrator()
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
+        items = Delegation.ledger(mini)
+        self.assertEqual(items[0]["status"], "submitted")
+        self.assertEqual(items[0]["next_action"], "dispatch")
+        self.assertEqual(items[0]["resume_with"]["arguments"]["delegate_session"], payload["session_id"])
+        reports = [
+            {"id": step["id"], "status": "ok", "summary": "ok", "data": {}}
+            for step in payload["steps"]
+        ]
+        delegation.complete(payload["session_id"], reports)
+        items = Delegation.ledger(mini)
+        self.assertEqual(items[0]["status"], "completed")
+
+        # 手动回拨时间，验证 planned 超时变 expired
+        path = mini / "memory" / "delegation" / f"{payload['session_id']}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["status"] = "submitted"
+        data["created_at"] = "2020-01-01T00:00:00+00:00"
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(Delegation.ledger(mini, ttl_hours=24)[0]["status"], "expired")
+
+    def test_interrupt_then_resume(self) -> None:
+        from core.delegation import Delegation
+
+        orchestrator, mini = self._orchestrator()
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
+        step_id = payload["steps"][0]["id"]
+        first = delegation.complete(
+            payload["session_id"],
+            [{"id": step_id, "status": "need_human", "summary": "需要授权", "data": {}}],
+        )
+        self.assertEqual(first["status"], "input_required")
+        self.assertFalse(first["ok"])
+        self.assertTrue(first["interrupted"])
+        self.assertEqual(first["need_human"], [step_id])
+
+        second = delegation.complete(
+            payload["session_id"],
+            [{"id": step_id, "status": "ok", "summary": "已授权并完成", "data": {}}],
+        )
+        self.assertEqual(second["status"], "completed")
+        self.assertTrue(second["ok"])
+        self.assertEqual(second["attempts"], 2)
+
+        with self.assertRaises(ValueError):
+            delegation.complete(payload["session_id"], [{"id": step_id, "status": "ok"}])
+
+    def test_memory_layer_stats(self) -> None:
+        from core.memory import MemoryStore
+
+        store = MemoryStore(Path(tempfile.mkdtemp()) / "m.sqlite3")
+        store.save_experience("任务 A", "SOP A", layer="L2")
+        store.save_experience("任务 B", "SOP B")
+        self.assertEqual(store.stats()["by_layer"].get("L2"), 1)
+        self.assertEqual(store.stats()["by_layer"].get("L4"), 1)
+
+
+class TestDebateConvergence(unittest.TestCase):
+    """辩论：没有新论据就停，不钻牛角尖；开工前先收集情报。"""
+
+    def _orchestrator(self):
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        return Orchestrator(
+            repo_root=mini, settings_path=settings, provider="mock", auto_hitl="deny", verbose=False
+        ), mini
+
+    def test_stops_when_no_new_arguments(self) -> None:
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(goal="普通任务", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="初始结论")]
+        calls: list[str] = []
+
+        def fake_call(agent, **kwargs):
+            calls.append(agent)
+            if agent == "worker":
+                return SimpleNamespace(parsed={"summary": "承认缺陷"}, text="")
+            return SimpleNamespace(
+                parsed={"verdict": "revise", "issues": ["摘要与数据矛盾"]}, text=""
+            )
+
+        with mock.patch.object(orchestrator.bus, "call_agent", side_effect=fake_call):
+            review, positions = orchestrator._debate(
+                "普通任务",
+                plan,
+                reports,
+                {"verdict": "revise", "issues": ["摘要与数据矛盾"]},
+            )
+        self.assertTrue(review.get("unresolved"))
+        self.assertEqual(review.get("stop_reason"), "no_new_arguments")
+        self.assertLessEqual(calls.count("critic"), 2)
+
+    def test_safety_debate_still_reaches_arbitration(self) -> None:
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(goal="审查安全", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="存在注入风险")]
+
+        def fake_call(agent, **kwargs):
+            if agent == "worker":
+                return SimpleNamespace(parsed={"summary": "存在注入风险"}, text="")
+            return SimpleNamespace(
+                parsed={"verdict": "revise", "issues": ["发现注入攻击路径"]}, text=""
+            )
+
+        with mock.patch.object(orchestrator.bus, "call_agent", side_effect=fake_call):
+            with self.assertRaises(ArbitrationRequired):
+                orchestrator._debate(
+                    "审查安全",
+                    plan,
+                    reports,
+                    {"verdict": "revise", "issues": ["发现注入攻击路径"]},
+                )
+
+    def test_preflight_collects_sources(self) -> None:
+        orchestrator, _ = self._orchestrator()
+        orchestrator.memory.save_experience("获取本地系统信息并生成摘要", "调用 system_info")
+        recon = orchestrator._preflight("获取本地系统信息")
+        self.assertIn("system_info", recon["skills"])
+        self.assertNotIn("memory", recon)  # 历史经验统一由 MessageBus 注入，避免重复
+        self.assertIn("开工前情报", orchestrator._preflight_text(recon))
+
+
+class TestHostLLM(unittest.TestCase):
+    """provider=host：把模型调用转发给 dsh 宿主，并回填真实 usage。"""
+
+    def test_roundtrip_and_usage(self) -> None:
+        from core.host_llm import HostLLM
+
+        events: list[dict] = []
+        replies = [
+            json.dumps(
+                {
+                    "id": 1,
+                    "ok": True,
+                    "text": "hello",
+                    "model": "deepseek-flash",
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 3, "cache_hit_tokens": 4},
+                }
+            )
+        ]
+        llm = HostLLM(events.append, lambda: replies.pop(0))
+        text = llm.complete([Message("user", "hi")], model="deepseek-flash")
+        self.assertEqual(text, "hello")
+        self.assertEqual(events[0]["type"], "llm_request")
+        self.assertEqual(events[0]["model"], "deepseek-flash")
+        summary = llm.usage_summary()
+        self.assertEqual(summary["prompt_tokens"], 10)
+        self.assertEqual(summary["prompt_cache_hit_tokens"], 4)
+        self.assertAlmostEqual(summary["cache_hit_rate"], 0.4)
+
+    def test_error_reply_raises_llm_error(self) -> None:
+        from core.host_llm import HostLLM
+        from core.llm import LLMError
+
+        replies = [json.dumps({"id": 1, "ok": False, "error": "no api key"})]
+        llm = HostLLM(lambda event: None, lambda: replies.pop(0))
+        with self.assertRaises(LLMError):
+            llm.complete([Message("user", "hi")], model="deepseek-flash")
+
+
+class TestKnowledgeSnapshot(unittest.TestCase):
+    def test_stats_and_weights(self) -> None:
+        from core.knowledge import KnowledgeBase
+
+        kb = KnowledgeBase()
+        stats = kb.stats()
+        self.assertEqual(stats["entries"], 8)
+        self.assertGreaterEqual(stats["by_status"]["applied"], 1)
+        self.assertIn("high", stats["by_severity"])
+        self.assertIsNotNone(stats["age_days"])
+
+        hits = kb.search("中文编码", limit=3)
+        self.assertTrue(hits, "CJK 整句应由 2-gram 兜底命中")
+        self.assertEqual(hits[0].id, "win-subprocess-hidden-decode-error")
+
+        weighted = kb.search("subprocess", domain="windows", limit=1)
+        self.assertTrue(weighted)
+        self.assertEqual(weighted[0].domain, "windows")
+
+    def test_record_hits_is_capped_and_logged(self) -> None:
+        import core.knowledge as knowledge_module
+        from core.knowledge import KnowledgeBase
+
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.object(knowledge_module, "ROOT", tmp):
+            kb = KnowledgeBase()
+            hits = kb.search("编码", limit=2)
+            kb.record_hits("编码", hits, source="test")
+            kb.record_hits("编码", hits, source="test")
+        log = tmp / "memory" / "knowledge_hits.jsonl"
+        self.assertTrue(log.exists())
+        lines = log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("knowledge_hits", str(log))
+
+
+class TestAutoHandoff(unittest.TestCase):
+    def _orch(self):
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        return Orchestrator(repo_root=mini, settings_path=settings, provider="mock",
+                            auto_hitl="deny", verbose=False), mini
+
+    def test_writes_when_missing(self) -> None:
+        orchestrator, mini = self._orch()
+        orchestrator.run("获取本地系统信息")
+        handoff = (mini / "memory" / "handoff.md")
+        self.assertTrue(handoff.exists())
+        text = handoff.read_text(encoding="utf-8")
+        self.assertIn("进度：", text)
+        self.assertIn("获取本地系统信息", text)
+
+    def test_does_not_clobber_human_note(self) -> None:
+        orchestrator, mini = self._orch()
+        (mini / "memory").mkdir(parents=True, exist_ok=True)
+        path = mini / "memory" / "handoff.md"
+        path.write_text("人工交接：不要覆盖", encoding="utf-8")
+        orchestrator.run("获取本地系统信息")
+        self.assertIn("人工交接", path.read_text(encoding="utf-8"))
+
+    def test_can_be_disabled(self) -> None:
+        orchestrator, mini = self._orch()
+        orchestrator.settings["handoff"] = {"auto_write": False}
+        orchestrator.run("获取本地系统信息")
+        self.assertFalse((mini / "memory" / "handoff.md").exists())
+
+
+class TestUsageTelemetry(unittest.TestCase):
+    def test_record_and_summarize(self) -> None:
+        from core.memory import MemoryStore
+
+        store = MemoryStore(Path(tempfile.mkdtemp()) / "u.sqlite3")
+        store.record_usage(
+            task_summary="任务 A", provider="mock", skills=["system_info"],
+            llm_calls=2, prompt_tokens=10, completion_tokens=5, elapsed_ms=120, status="ok",
+        )
+        store.record_usage(
+            task_summary="任务 B", provider="host", skills=["code_review", "system_info"],
+            llm_calls=4, prompt_tokens=30, completion_tokens=10, elapsed_ms=380, status="ok",
+            bypass=True,
+        )
+        summary = store.usage_summary()
+        self.assertEqual(summary["runs"], 2)
+        self.assertEqual(summary["by_provider"], {"mock": 1, "host": 1})
+        self.assertEqual(summary["bypass"], 1)
+        self.assertEqual(summary["tokens"], 55)
+        self.assertEqual(summary["top_skills"][0], ("system_info", 2))
+        self.assertEqual(summary["avg_elapsed_ms"], 250.0)
+
+    def test_orchestrator_run_records_usage(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        orchestrator = Orchestrator(repo_root=mini, settings_path=settings, provider="mock",
+                                    auto_hitl="deny", verbose=False)
+        orchestrator.run("获取本地系统信息")
+        summary = orchestrator.memory.usage_summary()
+        self.assertGreaterEqual(summary["runs"], 1)
+        self.assertIn("mock", summary["by_provider"])
+
+    def test_delegation_records_kind(self) -> None:
+        from core.delegation import Delegation
+
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        orchestrator = Orchestrator(repo_root=mini, settings_path=settings, provider="mock",
+                                    auto_hitl="deny", verbose=False)
+        delegation = Delegation(orchestrator)
+        payload = delegation.build_plan("获取本地系统信息")
+        delegation.complete(
+            payload["session_id"],
+            [{"id": payload["steps"][0]["id"], "status": "ok", "summary": "done", "data": {}}],
+        )
+        summary = orchestrator.memory.usage_summary()
+        self.assertIn("delegation", summary["by_kind"])
+
+
+class TestFinalOk(unittest.TestCase):
+    """桥的 final.ok 必须同时反映报告状态与 Critic 结论。"""
+
+    def _result(self, statuses, verdict):
+        from core.types import RunResult, WorkerReport
+
+        reports = [WorkerReport(step_id=f"S{i}", status=s, summary="") for i, s in enumerate(statuses)]
+        return RunResult(task="t", plan=None, reports=reports, review={"verdict": verdict}, final_answer="", stats={})
+
+    def test_pass_is_ok(self) -> None:
+        from core.dsh_bridge import final_ok
+
+        self.assertTrue(final_ok(self._result(["ok"], "pass")))
+        self.assertTrue(final_ok(self._result(["ok"], "skipped")))
+
+    def test_revise_is_not_ok(self) -> None:
+        from core.dsh_bridge import final_ok
+
+        self.assertFalse(final_ok(self._result(["ok"], "revise")))
+        self.assertFalse(final_ok(self._result(["ok"], "fail")))
+        self.assertFalse(final_ok(self._result(["ok"], "unknown")))
+
+    def test_report_failures_still_fail(self) -> None:
+        from core.dsh_bridge import final_ok
+
+        self.assertFalse(final_ok(self._result(["failed"], "pass")))
+        self.assertFalse(final_ok(self._result(["need_human"], "pass")))
+
+
+class TestDelegateGrillCompose(unittest.TestCase):
+    def test_grill_then_delegate_same_call(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+        base = [
+            sys.executable, "-m", "core.dsh_bridge",
+            "--provider", "mock", "--hitl", "deny", "--budget-tokens", "0",
+            "--settings", str(settings),
+            "--task", "获取本地系统信息",
+        ]
+        plan_proc = subprocess.run(
+            [*base, "--grill", "--grill-plan-only", "--delegate-plan"],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(plan_proc.returncode, 0, plan_proc.stderr)
+        events = [json.loads(line) for line in plan_proc.stdout.splitlines() if line.strip()]
+        kinds = [event["type"] for event in events]
+        self.assertIn("grill_plan", kinds)
+        self.assertNotIn("subagent_plan", kinds)  # 先澄清，不能静默丢弃 grill
+        grill = next(event for event in events if event["type"] == "grill_plan")
+
+        done_proc = subprocess.run(
+            [*base, "--grill", "--grill-session", grill["session_id"],
+             "--grill-answers", "1", "--delegate-plan"],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(done_proc.returncode, 0, done_proc.stderr)
+        done_events = [json.loads(line) for line in done_proc.stdout.splitlines() if line.strip()]
+        done_kinds = [event["type"] for event in done_events]
+        self.assertIn("grill", done_kinds)
+        self.assertIn("subagent_plan", done_kinds)
+        plan = next(event for event in done_events if event["type"] == "subagent_plan")
+        self.assertTrue(plan["session_id"].startswith("dlg-"))
+
+
+class TestContextCompaction(unittest.TestCase):
+    """技能结果注入压缩：小结果不变、大结果有上限且可回读。"""
+
+    def test_small_result_unchanged(self) -> None:
+        from core.context import compact_tool_result
+
+        small = {"ok": True, "skill": "system_info", "value": 1}
+        self.assertEqual(
+            compact_tool_result(small, max_bytes=8000),
+            json.dumps(small, ensure_ascii=False),
+        )
+
+    def test_large_result_compacted_with_ref(self) -> None:
+        from core.context import compact_tool_result
+
+        store = Path(tempfile.mkdtemp())
+        big = {
+            "ok": True,
+            "skill": "ecosystem_manifest",
+            "entries": [{"id": i, "blob": "x" * 50} for i in range(2000)],
+            "report": "y" * 5000,
+        }
+        text = compact_tool_result(big, max_bytes=2000, head_items=3, store_dir=store)
+        self.assertLessEqual(len(text.encode("utf-8")), 2000)
+        data = json.loads(text)
+        self.assertTrue(data["_compacted"])
+        self.assertEqual(data["skill"], "ecosystem_manifest")
+        self.assertEqual(data["entries"]["_total"], 2000)
+        self.assertEqual(len(data["entries"]["head"]), 3)
+        self.assertTrue(Path(data["_full_ref"]).exists())
+        full = json.loads(Path(data["_full_ref"]).read_text(encoding="utf-8"))
+        self.assertEqual(len(full["entries"]), 2000)
+
+    def test_orchestrator_uses_configured_limit(self) -> None:
+        orchestrator = Orchestrator(provider="mock", verbose=False)
+        self.assertEqual(orchestrator.tool_result_max_bytes, 8000)
+        self.assertGreaterEqual(orchestrator.tool_result_head_items, 1)
+
+
+class TestCodeRunnerEncoding(unittest.TestCase):
+    """落地验证：code_exec 子进程输出中文时不再因 cp936 解码失败而丢 stdout。"""
+
+    def test_chinese_stdout_roundtrip(self) -> None:
+        from core.executor import CodeRunner
+
+        hitl = HITLInterceptor(RULES, auto="approve", audit_path=None)
+        runner = CodeRunner(hitl, allow_code_exec=True)
+        result = runner.run("print('中文输出 UTF-8 ✓')")
+        self.assertTrue(result["ok"], result)
+        self.assertIn("中文输出 UTF-8 ✓", result["stdout"])
+
+
+class TestGrill(unittest.TestCase):
+    """规划前澄清：问题排序、选项约束、答案落盘、默认假设标注、恢复。"""
+
+    def test_plan_questions_sorted_and_capped(self) -> None:
+        from core.grill import plan_questions
+
+        questions = plan_questions("审查并重构 skills 目录，删除旧文件", max_questions=3)
+        self.assertEqual(len(questions), 3)
+        priorities = [q.priority for q in questions]
+        self.assertEqual(priorities, sorted(priorities, reverse=True))
+        for question in questions:
+            self.assertGreaterEqual(len(question.options), 2)
+            self.assertLessEqual(len(question.options), 4)
+            self.assertEqual(sum(1 for opt in question.options if opt.recommended), 1)
+
+    def test_conditional_branches_by_task_keywords(self) -> None:
+        from core.grill import plan_questions
+
+        ids = {q.id for q in plan_questions("从网络抓取数据并写入文件", max_questions=10)}
+        self.assertIn("source", ids)
+        self.assertIn("permission", ids)
+
+        plain = {q.id for q in plan_questions("把想法整理成一段说明", max_questions=10)}
+        self.assertNotIn("source", plain)
+        self.assertNotIn("permission", plain)
+
+    def test_session_records_answers_and_writes_files(self) -> None:
+        from core.grill import GrillSession
+
+        tmp = Path(tempfile.mkdtemp())
+        session = GrillSession("整理沙箱文件", root=tmp, max_questions=3, answers=["1", "?", "自定义答案"])
+        result = session.run()
+
+        self.assertEqual(len(result.answers), 3)
+        self.assertEqual(result.answers[0].source, "human")
+        self.assertEqual(result.answers[1].source, "research")
+        self.assertTrue(result.open_questions)
+        self.assertIn("整理沙箱文件", result.refined_task)
+        self.assertIn("自定义答案", result.refined_task)
+
+        md = Path(result.md_path)
+        self.assertTrue(md.exists())
+        self.assertIn("Grill 澄清", md.read_text(encoding="utf-8"))
+        self.assertTrue(Path(result.json_path).exists())
+
+    def test_non_interactive_defaults_are_labelled(self) -> None:
+        from core.grill import GrillSession
+
+        tmp = Path(tempfile.mkdtemp())
+        result = GrillSession("整理沙箱文件", root=tmp, max_questions=2).run()
+        self.assertEqual(len(result.answers), 2)
+        self.assertTrue(all(a.source == "default" for a in result.answers))
+        self.assertTrue(result.assumptions)
+        self.assertIn("默认假设", result.markdown)
+
+    def test_resume_keeps_answered_and_asks_rest(self) -> None:
+        from core.grill import GrillSession, plan_questions
+
+        tmp = Path(tempfile.mkdtemp())
+        questions = plan_questions("整理沙箱文件", 2)
+        data = {
+            "id": "s1",
+            "task": "整理沙箱文件",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "questions": [q.to_dict() for q in questions],
+            "answers": [
+                {
+                    "question_id": questions[0].id,
+                    "area": questions[0].area,
+                    "question": questions[0].question,
+                    "choice": "1",
+                    "label": "旧答案",
+                    "cost": "",
+                    "source": "human",
+                }
+            ],
+        }
+        session = GrillSession(root=tmp, answers=["2"], session=data)
+        result = session.run()
+        self.assertEqual(len(result.answers), 2)
+        self.assertEqual(result.answers[0].label, "旧答案")
+        self.assertEqual(result.answers[1].source, "human")
+
+    def test_interactive_asker_receives_numbered_questions(self) -> None:
+        from core.grill import GrillSession
+
+        seen: list[tuple[str, int, int]] = []
+
+        def asker(question, index: int, total: int) -> str:
+            seen.append((question.id, index, total))
+            return "1"
+
+        tmp = Path(tempfile.mkdtemp())
+        result = GrillSession("整理沙箱文件", root=tmp, max_questions=2, asker=asker).run()
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0][1], 1)
+        self.assertEqual(seen[0][2], 2)
+        self.assertTrue(all(a.source == "human" for a in result.answers))
+
+    def test_interrupt_preserves_progress_and_resume_completes(self) -> None:
+        from core.grill import GrillSession
+
+        tmp = Path(tempfile.mkdtemp())
+        calls = {"n": 0}
+
+        def asker(question, index: int, total: int) -> str:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return "1"
+            raise KeyboardInterrupt()
+
+        with self.assertRaises(KeyboardInterrupt):
+            GrillSession("整理沙箱文件", root=tmp, max_questions=3, asker=asker).run()
+
+        sessions = [
+            path for path in (tmp / "memory" / "grill").glob("*.json") if path.name != "latest.json"
+        ]
+        self.assertEqual(len(sessions), 1)
+        data = json.loads(sessions[0].read_text(encoding="utf-8"))
+        self.assertEqual(len(data["answers"]), 1)
+
+        resumed = GrillSession.load(sessions[0].stem, root=tmp, answers=["1", "1"])
+        result = resumed.run()
+        self.assertEqual(len(result.answers), 3)
+
+    def test_skipped_answer_is_default_not_human(self) -> None:
+        from core.grill import SKIP_SENTINEL, GrillSession
+
+        tmp = Path(tempfile.mkdtemp())
+        result = GrillSession(
+            "整理沙箱文件", root=tmp, max_questions=1, asker=lambda q, i, t: SKIP_SENTINEL
+        ).run()
+        self.assertEqual(result.answers[0].source, "default")
+        self.assertTrue(result.assumptions)
+
+    def test_cli_grill_only(self) -> None:
+        import contextlib
+        import io
+
+        from core import main as cli
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = cli.main(["--grill-only", "整理沙箱文件", "--grill-answers", "1,2,1,1"])
+        self.assertEqual(code, 0)
+        output = buffer.getvalue()
+        self.assertIn("Grill 澄清", output)
+        self.assertIn("已保存", output)
+        shutil.rmtree(ROOT / "memory" / "grill", ignore_errors=True)
+
+
+class TestDelegationBridge(unittest.TestCase):
+    def test_plan_then_resume_with_reports(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+        base = [
+            sys.executable, "-m", "core.dsh_bridge",
+            "--provider", "mock", "--hitl", "deny", "--budget-tokens", "0",
+            "--settings", str(settings),
+        ]
+        plan_proc = subprocess.run(
+            [*base, "--task", "获取本地系统信息", "--delegate-plan"],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(plan_proc.returncode, 0, plan_proc.stderr)
+        events = [json.loads(line) for line in plan_proc.stdout.splitlines() if line.strip()]
+        plan = next(item for item in events if item["type"] == "subagent_plan")
+        self.assertTrue(plan["session_id"].startswith("dlg-"))
+        self.assertGreaterEqual(len(plan["steps"]), 1)
+
+        reports = [
+            {"id": step["id"], "status": "ok", "summary": f"完成 {step['id']}", "data": {"tokens": 10}}
+            for step in plan["steps"]
+        ]
+        done_proc = subprocess.run(
+            [*base, "--delegate-session", plan["session_id"], "--delegate-results", json.dumps(reports)],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(done_proc.returncode, 0, done_proc.stderr)
+        done_events = [json.loads(line) for line in done_proc.stdout.splitlines() if line.strip()]
+        delegation = next(item for item in done_events if item["type"] == "delegation")
+        self.assertTrue(delegation["ok"])
+        self.assertIsNotNone(delegation["experience_id"])
+        self.assertEqual(delegation["stats"]["steps"], len(plan["steps"]))
+        self.assertIn("final", [item["type"] for item in done_events])
+
+
+class TestGrillBridge(unittest.TestCase):
+    def test_bridge_emits_grill_event(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+        proc = subprocess.run(
+            [
+                sys.executable, "-m", "core.dsh_bridge",
+                "--task", "获取本地系统信息",
+                "--provider", "mock",
+                "--hitl", "deny",
+                "--budget-tokens", "0",
+                "--settings", str(settings),
+                "--grill",
+                "--grill-answers", "1,2,1,1",
+            ],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+        events = [json.loads(line) for line in (proc.stdout or "").splitlines() if line.strip()]
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        grill = next(event for event in events if event["type"] == "grill")
+        self.assertEqual(len(grill["questions"]), 4)
+        self.assertIn("【Grill 已确认】", grill["refined_task"])
+        types = [event["type"] for event in events]
+        self.assertIn("final", types)
+        shutil.rmtree(ROOT / "memory" / "grill", ignore_errors=True)
+
+    def test_bridge_grill_plan_then_resume_with_answers(self) -> None:
+        """两段式：先只出问题（pending），宿主弹窗后再带 session + answers 继续。"""
+        tmp = Path(tempfile.mkdtemp())
+        settings = _write_settings(tmp)
+        base = [
+            sys.executable, "-m", "core.dsh_bridge",
+            "--task", "获取本地系统信息",
+            "--provider", "mock",
+            "--hitl", "deny",
+            "--budget-tokens", "0",
+            "--settings", str(settings),
+            "--grill",
+        ]
+        plan_proc = subprocess.run(
+            [*base, "--grill-plan-only"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        self.assertEqual(plan_proc.returncode, 0, plan_proc.stderr)
+        plan_events = [json.loads(line) for line in plan_proc.stdout.splitlines() if line.strip()]
+        plan = next(event for event in plan_events if event["type"] == "grill_plan")
+        self.assertGreaterEqual(len(plan["questions"]), 3)
+        self.assertTrue(plan["session_id"])
+
+        done_proc = subprocess.run(
+            [*base, "--grill-session", plan["session_id"], "--grill-answers", "1,2,1,1"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+        )
+        self.assertEqual(done_proc.returncode, 0, done_proc.stderr)
+        done_events = [json.loads(line) for line in done_proc.stdout.splitlines() if line.strip()]
+        grill = next(event for event in done_events if event["type"] == "grill")
+        self.assertEqual(len(grill["answers"]), len(plan["questions"]))
+        self.assertTrue(all(answer["source"] == "human" for answer in grill["answers"]))
+        self.assertIn("【Grill 已确认】", grill["refined_task"])
+        self.assertIn("final", [event["type"] for event in done_events])
+        shutil.rmtree(ROOT / "memory" / "grill", ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

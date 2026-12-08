@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MOSS-Lite 多智能体引擎",
+    "description": "在 dsh 中运行本地 MOSS-Lite 主从引擎：任务拆解、技能按需加载、HITL 人工审批、SQLite 经验记忆与 token 预算熔断。",
+    "detail": "README.md"
+  }
+}
