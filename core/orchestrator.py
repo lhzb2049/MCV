@@ -333,7 +333,7 @@ class Orchestrator:
             from core.knowledge import KnowledgeBase
 
             recon["knowledge"] = [
-                f"{entry.id}：{entry.title}" for entry in KnowledgeBase().search(task, limit=3)
+                f"{entry.id}：{entry.title}" for entry in KnowledgeBase(memory_dir=self.memory_dir).search(task, limit=3)
             ]
         except Exception:
             pass

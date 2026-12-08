@@ -1704,6 +1704,34 @@ class TestMisakaNetKnowledge(unittest.TestCase):
         self.assertGreaterEqual(count, 1)
         self.assertTrue((tmp / "knowledge_hits.jsonl").exists())
 
+    def test_resolve_memory_dir_priority(self) -> None:
+        from core import knowledge as knowledge_module
+
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"MOSS_MEMORY_DIR": str(tmp)}):
+            self.assertEqual(knowledge_module.resolve_memory_dir(), tmp)
+        with mock.patch.object(knowledge_module, "ROOT", tmp):
+            (tmp / "config").mkdir(parents=True, exist_ok=True)
+            (tmp / "config" / "settings.json").write_text(
+                json.dumps({"paths": {"memory": "data/mem"}}), encoding="utf-8"
+            )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("MOSS_MEMORY_DIR", None)
+                self.assertEqual(knowledge_module.resolve_memory_dir(), tmp / "data" / "mem")
+
+    def test_skill_hits_follow_moss_memory_dir(self) -> None:
+        from skills.misakanet_lessons import run
+
+        tmp = Path(tempfile.mkdtemp())
+        repo_hits = ROOT / "memory" / "knowledge_hits.jsonl"
+        before = repo_hits.read_bytes() if repo_hits.exists() else None
+        with mock.patch.dict(os.environ, {"MOSS_MEMORY_DIR": str(tmp)}):
+            result = run({"keyword": "gbk", "limit": 3})
+        self.assertTrue(result["ok"], result)
+        self.assertTrue((tmp / "knowledge_hits.jsonl").exists())
+        after = repo_hits.read_bytes() if repo_hits.exists() else None
+        self.assertEqual(before, after, "技能命中埋点不应写回仓库默认 memory/")
+
     def test_knowledge_task_end_to_end_no_false_safety_deadlock(self) -> None:
         """回归：正常表述里的“注入”（如注入环境变量）不应触发安全辩论死锁。"""
         tmp = Path(tempfile.mkdtemp())
@@ -1726,11 +1754,9 @@ class TestMisakaNetKnowledge(unittest.TestCase):
 
         from core import main as cli
 
-        from core import knowledge as knowledge_module
-
         tmp = Path(tempfile.mkdtemp())
         buffer = io.StringIO()
-        with mock.patch.object(knowledge_module, "ROOT", tmp), contextlib.redirect_stdout(buffer):
+        with mock.patch.object(cli, "_memory_dir", return_value=tmp), contextlib.redirect_stdout(buffer):
             code = cli.main(["--knowledge"])
         self.assertEqual(code, 0)
         self.assertIn("MisakaNet 经验整合", buffer.getvalue())

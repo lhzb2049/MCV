@@ -27,6 +27,22 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PATH = ROOT / "agents" / "knowledge" / "misakanet.json"
 
+
+def resolve_memory_dir() -> Path:
+    """解析 memory 根目录：MOSS_MEMORY_DIR > settings.paths.memory > ROOT/memory。"""
+
+    env = os.getenv("MOSS_MEMORY_DIR")
+    if env:
+        return Path(env)
+    rel = "memory"
+    try:
+        data = json.loads((ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
+        rel = str((data.get("paths") or {}).get("memory") or rel)
+    except (OSError, json.JSONDecodeError, TypeError):
+        pass
+    base = Path(rel)
+    return base if base.is_absolute() else ROOT / base
+
 STATUS_ORDER = {"applied": 0, "compliant": 1, "partial": 2, "reference": 3, "not_applicable": 4}
 STATUS_LABEL = {
     "applied": "已落地",
@@ -95,9 +111,8 @@ class KnowledgeBase:
 
     def __init__(self, path: str | Path = DEFAULT_PATH, *, memory_dir: str | Path | None = None) -> None:
         self.path = Path(path)
-        # 命中埋点目录：默认仓库 memory/；可用 MOSS_MEMORY_DIR 或参数覆盖，
-        # 避免自定义 settings.paths.memory 时埋点写回仓库默认目录。
-        base = Path(memory_dir) if memory_dir else Path(os.getenv("MOSS_MEMORY_DIR") or (ROOT / "memory"))
+        # 命中埋点目录：memory_dir 参数 > MOSS_MEMORY_DIR > settings.paths.memory > 仓库 memory/
+        base = Path(memory_dir) if memory_dir else resolve_memory_dir()
         self.hits_path = base / "knowledge_hits.jsonl"
         self.version = 0
         self.synced_at = ""

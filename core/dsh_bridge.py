@@ -176,6 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(project)
     if str(project) not in sys.path:
         sys.path.insert(0, str(project))
+    # 技能（如 misakanet_lessons）默认按仓库 memory/ 写埋点；用会话 settings 覆盖一次，
+    # 让「技能侧」与委派/学习目录保持同一 memory 根。
+    os.environ.setdefault("MOSS_MEMORY_DIR", str(_memory_base(project, args.settings)))
 
     emit(
         {

@@ -22,13 +22,13 @@ bash scripts/verify.sh
 
 ```
 == 1/4 Python 单元测试 ==
-Ran 192 tests in 8.0s
+Ran 194 tests in 8.0s
 OK
 == 2/4 dsh 插件冒烟（Node） ==
 ...
 all plugin smoke checks passed
 == 3/4 文档漂移检查 ==
-文档检查通过（14 个文件，测试数量 192，主测试 182）
+文档检查通过（14 个文件，测试数量 194，主测试 182）
 == 4/4 隔离自检（memory 内容哈希） ==
 隔离自检通过（8 个用例类，memory/ 内容哈希未变）
 ✅ 全部通过
@@ -37,7 +37,7 @@ all plugin smoke checks passed
 也可以分开跑：
 
 ```bash
-python -m unittest discover -s tests -v      # 192 个用例
+python -m unittest discover -s tests -v      # 194 个用例
 node dsh-plugin/test/tool_smoke.mjs          # 51 项 PASS
 python scripts/check_docs.py                 # 链接/代码路径/计数/归档索引
 python scripts/check_isolation.py            # 内容哈希兜底：测试不写真实 memory
@@ -52,7 +52,7 @@ git config core.hooksPath .githooks
 钩子就是 `bash scripts/verify.sh`；不想跑时用 `git commit --no-verify`（仅限明确知道风险时）。
 CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scripts/verify.sh`）。
 
-**这 192 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
+**这 194 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
 
 | 测试类 | 验证点 |
 | --- | --- |

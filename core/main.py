@@ -386,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.knowledge is not None or args.knowledge_stats:
         try:
-            knowledge = KnowledgeBase()
+            knowledge = KnowledgeBase(memory_dir=_memory_dir())
         except KnowledgeError as exc:
             print(f"[错误] {exc}", file=sys.stderr)
             return 1
