@@ -34,3 +34,6 @@ memory/sandbox/*
 # 临时工作目录
 .tmp-dsh-docs/
 .tmp-tests/
+
+# 跨 agent 协作文档（WorkBuddy / lead），不入库
+.collab/
