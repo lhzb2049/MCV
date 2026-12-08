@@ -817,16 +817,33 @@ class Orchestrator:
         baseline_critic = critic_position
         stagnant = 0
 
+        # token 优化：辩论只针对"具体分歧"，不需要完整 Worker/Critic 纪律全文
+        # （每轮各带 3.4KB + 目录，属于重复注入）。这里用辩论专用精简 prompt，
+        # 行为约束不变：只回应新指控、只输出 JSON、不许臆造。
+        debate_worker_prompt = (
+            "# 辩论·被告方\n"
+            "你是 Worker。只回应 Critic 的新指控，不重复已达成一致的论点。\n"
+            "承认缺陷时给具体修复点；无法立即修复就如实标注“未修复”。\n"
+            '只输出 JSON：{"type":"report","status":"ok","summary":"<立场，≤150字>",'
+            '"data":{},"error":""}'
+        )
+        debate_critic_prompt = (
+            "# 辩论·指控方\n"
+            "你是 Critic。只提出新问题；无新问题则给 pass。\n"
+            '只输出 JSON：{"verdict":"pass|revise|fail","issues":["<新指控>"],'
+            '"answer":"<最终答复>","score":0-10}'
+        )
+
         for round_no in range(1, max_rounds + 1):
             worker_prompt = (
-                f"【辩论轮次 {round_no}/{max_rounds}】你是 Worker（被告方）。\n"
+                f"【辩论轮次 {round_no}/{max_rounds}】\n"
                 f"原任务：{task}\n"
                 f"Critic 指控：{critic_position or '未给出具体问题'}\n"
-                "只输出 JSON report：承认可修复的健壮性问题，但明确是否构成安全漏洞。"
+                "承认可修复的健壮性问题，但明确是否构成安全漏洞。"
             )
             worker_reply = self.bus.call_agent(
                 agent="worker",
-                agent_prompt=self.agent_prompts["worker"],
+                agent_prompt=debate_worker_prompt,
                 task=worker_prompt,
                 complexity=0.4,
                 provider=self.provider,
@@ -845,7 +862,7 @@ class Orchestrator:
             )
             critic_reply = self.bus.call_agent(
                 agent="critic",
-                agent_prompt=self.agent_prompts["critic"],
+                agent_prompt=debate_critic_prompt,
                 task=critic_payload,
                 complexity=0.2,
                 provider=self.provider,
