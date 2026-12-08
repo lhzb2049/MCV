@@ -318,6 +318,54 @@ token: prompt=5804 completion=4818 cache_hit=10624（约 64%）
 不需要 `MOSS_API_KEY`，也不需要 `openai` SDK；真实 DeepSeek 的 token 与缓存命中
 由宿主 usage 提供。
 
+### 3.16 Agent Teams 混合流程（可选）
+
+DSH 0.2.1 起，根会话可在「模型 / 推理等级」菜单打开**使用智能体团队**（按 Session 保存，
+新会话默认关闭）。开启后根会话获得共享任务板与 `team_task_*` 工具；队员仍是标准 subagent，
+通信走 `send_message` / `list_agents`。
+
+定位：**Team = 协调与可视化；MOSS = 审计、恢复与沉淀**。两边都写同一任务状态会漂移，
+因此约定 MOSS 台账是唯一事实源，Team 板只反映“谁在干什么、谁还没交”。
+
+```text
+1. moss(task=..., delegate=true, provider="host")   → session_id + steps
+2. 每个 step：team_task_create(subject, description=instruction+验收标准,
+                               write_scopes=[...], blocked_by=[...])
+   · owner 留空，由队员自己 claim（根也可 reassign）
+3. subagent(description, prompt)：
+   要求队员 team_task_get → team_task_update(claim, expected_revision)
+   → 执行 → 再 get → team_task_update(complete, 新 revision)
+4. 收集队员回执（结果在消息里，任务本身不存结果）→ assemble delegate_results
+   → moss(task, delegate_session, delegate_results)
+5. 汇总/收尾任务由根认领完成；最后 moss_delegations 确认 completed
+```
+
+映射与约束：
+
+| 概念 | 约定 |
+| --- | --- |
+| step → team task | 一个 step 一个任务；`owner` 留空自领 |
+| 依赖 | 用 `blocked_by`，不要靠 prompt 里写“等别人先做” |
+| 写作用域 | 每个任务声明 `write_scopes`；同文件只允许一个 owner（advisory，不是锁） |
+| 结果 | **任务不存结果**，`delegate_results` 必须回填，否则经验/审查丢失 |
+| 状态 | MOSS 台账为准；Team 的 completed 只表示执行结束 |
+| 关闭团队 | 只停新操作；已开始的操作继续，排队中操作开始时检查模式 |
+| 子会话 | 不显示共享任务板，只有根会话能看全树 |
+| 规模 | 受 profile 的 `subagent.maxDepth` / `maxActiveSubagents` 限制 |
+
+注意：开启/关闭 Team 会改变工具列表，KV cache 失效一次，第一次调用变慢属正常。
+
+**可复用清单**（照抄执行）：
+
+```text
+[ ] moss(delegate=true) 拿到 session_id + steps
+[ ] 每个 step 建 team task（owner 空 / write_scopes / blocked_by）
+[ ] 启动 subagent，prompt 里写明 claim → 执行 → complete 的流程
+[ ] 收集回执，组装 delegate_results 回填 moss
+[ ] 根认领并完成汇总任务
+[ ] moss_delegations 确认状态 completed、经验已入库
+```
+
 ## 4. 配置
 
 bundle 自带 `cordis.patch.yml`：

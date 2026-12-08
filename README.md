@@ -116,10 +116,11 @@ MOSS 只做「拆解 / 审查 / 记忆」，执行交给 dsh 原生派生的子 
 | 四、移除旧探索 | — | 已删除旧探索代码（subprocess 子 MOSS 与对应的 distributed 技能） |
 | 五、辩论收敛 | [core/orchestrator.py](core/orchestrator.py)、[agents/critic.md](agents/critic.md)、[agents/worker.md](agents/worker.md) | 连续两轮无新论据即停（不钻牛角尖）；措辞/格式类问题转 follow-up，不阻塞 pass；仅肯定式安全指控才升级裁决 |
 | 六、派单台账（含插件工具） | [core/delegation.py](core/delegation.py)、[core/main.py](core/main.py) | 委派会话按 A2A TaskState 管理：`submitted → working（写租约）→ completed/failed/rejected`，中断态 `input_required` 可带原 session 续跑；报告带 `data.calls` 时经验可被极速通道复放；事件追加式记录（created/working/attempt/status）；`submitted/working` 超时标 `expired`；`--delegations` / `moss_delegations` 查未回执；宿主接口 `GET /moss-ledger` + `POST /moss-resume`（续跑数据接口） |
-| 七、记忆分层与交接（含自动交接） | [core/memory.py](core/memory.py)、[core/handoff.py](core/handoff.py) | 经验库加 `layer`（L0–L4）；交接文件 `memory/handoff.md` 上限 4KB，带 YAML front-matter；run 结束时若交接为空会自动写一条（不覆盖人类内容）（`updated_at/status/session`）；开工前情报优先读 L1 交接；`moss_handoff` 返回结构化 meta + 正文；宿主只读接口 `GET /moss-handoff` |
+| 七、记忆分层与交接（含自动交接） | [core/memory.py](core/memory.py)、[core/handoff.py](core/handoff.py) | 经验库加 `layer`（L0–L4）；交接文件跟随 `settings.paths.memory`（默认 `memory/handoff.md`），上限 4KB，带 YAML front-matter；run 结束时若交接为空会自动写一条（不覆盖人类内容）（`updated_at/status/session`）；开工前情报优先读 L1 交接；`moss_handoff` 返回结构化 meta + 正文；宿主只读接口 `GET /moss-handoff` |
 | 八、负样本验收 | [tests/test_negative.py](tests/test_negative.py) | 9 条“已知坏输入必须红”：伪造审批、路径穿越、超预算、非法会话、超大结果等 |
 | 九、开工前情报 | [core/orchestrator.py](core/orchestrator.py)、[core/skill_registry.py](core/skill_registry.py) | 拆解前先查可用技能（中文 2-gram 检索）、MisakaNet 教训与 L1 交接；历史经验统一由 MessageBus 注入（不再重复） |
 | 十、宿主 LLM 后端 | [core/host_llm.py](core/host_llm.py)、[dsh-plugin/index.js](dsh-plugin/index.js) | `provider="host"` 把每次模型调用经 `llm_request` 转发给 dsh `ctx.llm.stream`，复用会话真实 DeepSeek；token/缓存命中来自宿主 usage，无需 MOSS API Key |
+| 十一、Agent Teams 混合流程（可选） | [docs/DSH_INTEGRATION.md](docs/DSH_INTEGRATION.md) §3.16 | 用 DSH 团队任务板做协调与可视化：step → team task（自领 + 依赖 + 写作用域），结果仍回填 `delegate_results`；MOSS 台账是唯一事实源，不双写状态 |
 
 ## 目录结构
 
