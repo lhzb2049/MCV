@@ -13,9 +13,17 @@
 4. 命中 → 终端 `input()` 等待 `y/N`：
    - 输入 `y` / `yes` / `是` / `确认` / `Approve` → 批准；
    - 其他输入、EOF、Ctrl-C → 拒绝（默认 N，fail-safe）。
+   - **拒绝后必须选一个理由分类**（Phase 8 强制认知摩擦）：安全红线 / 成本过高 /
+     方向不对 / 信息不足 / 时机不对 / 其他（选「其他」必须写一句说明）；
+     也可以直接输入自由文本作为理由。直接回车记为「未说明」，**不阻塞流程**。
+   - 理由写入 `memory/hitl_audit.jsonl` 的 `deny_category` / `annotation` 字段，
+     供 Meta-Agent 巡检做分布统计（只给建议，不自动改本文件）。
 5. 非交互环境（stdin 不是 TTY，例如 CI、管道、静默任务）→ **fail-closed 拒绝**。
    需要自动化时显式指定：`--yes`、`MOSS_HITL_AUTO=approve`，或 `--deny` 强制拒绝。
-6. 每次决策追加写入 `memory/hitl_audit.jsonl`（时间、操作、参数、规则、结论、来源）。
+6. 每次决策追加写入 `memory/hitl_audit.jsonl`（时间、操作、参数、规则、结论、来源、
+   拒绝理由分类 `deny_category`、补充说明 `annotation`、关联经验 `experience_id`）。
+   非人工拒绝（auto-deny / non-tty / asker-error）没有人类可问，用机器可推导的理由，
+   **不追问、不阻塞**——否则 CI 会挂死，或被迫伪造审批。
 
 ## 二、规则维护约定
 

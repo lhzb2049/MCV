@@ -3275,5 +3275,361 @@ class TestTokenOptimizations(unittest.TestCase):
         self.assertLess(len(prompts[0]), 400)
 
 
+class TestHitlDenyReason(unittest.TestCase):
+    """Phase 8 任务一：人工拒绝必须给理由；非人工拒绝不阻塞（fail-closed 不变）。"""
+
+    def _hitl(self, answers, *, auto=None, audit=None):
+        it = iter(answers)
+        return HITLInterceptor(
+            RULES,
+            auto=auto,
+            input_fn=lambda _prompt: next(it),
+            output_fn=lambda _msg: None,
+            audit_path=audit or _audit_path(),
+        )
+
+    def test_human_deny_requires_reason_category(self) -> None:
+        hitl = self._hitl(["n", "1"])
+        decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.source, "human")
+        self.assertEqual(decision.deny_category, "安全红线")
+
+    def test_other_category_requires_annotation(self) -> None:
+        hitl = self._hitl(["n", "6", "路径写错了"])
+        decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertEqual(decision.deny_category, "其他（自由说明）")
+        self.assertEqual(decision.annotation, "路径写错了")
+
+    def test_free_text_counts_as_reason(self) -> None:
+        hitl = self._hitl(["n", "这个操作没必要"])
+        decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertEqual(decision.annotation, "这个操作没必要")
+
+    def test_blank_reason_does_not_block(self) -> None:
+        """直接回车不能卡死流程，也不能变成批准。"""
+        hitl = self._hitl(["n", ""])
+        decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.deny_category, "未说明")
+
+    def test_eof_during_reason_keeps_deny(self) -> None:
+        def raise_eof(_prompt):
+            raise EOFError
+
+        hitl = HITLInterceptor(RULES, input_fn=raise_eof, output_fn=lambda _m: None,
+                               audit_path=_audit_path())
+        decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.deny_category, "未说明")
+
+    def test_auto_deny_uses_machine_reason(self) -> None:
+        """auto-deny 无人可问，必须用机器理由而不是卡住。"""
+        hitl = self._hitl([], auto="deny")
+        decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.source, "auto-deny")
+        self.assertTrue(decision.deny_category)
+
+    def test_non_tty_uses_machine_reason(self) -> None:
+        hitl = HITLInterceptor(RULES, input_fn=None, output_fn=lambda _m: None,
+                               audit_path=_audit_path())
+        with mock.patch.object(hitl, "_interactive", return_value=False):
+            decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertFalse(decision.approved)
+        self.assertEqual(decision.source, "non-tty")
+        self.assertTrue(decision.deny_category)
+
+    def test_approve_does_not_ask_reason(self) -> None:
+        hitl = self._hitl(["y"])
+        decision = hitl.require("file_ops.delete", {"path": "/tmp/x"})
+        self.assertTrue(decision.approved)
+        self.assertEqual(decision.deny_category, "")
+
+    def test_audit_records_reason_and_experience_id(self) -> None:
+        audit = _audit_path()
+        hitl = self._hitl(["n", "2"], audit=audit)
+        hitl.require("file_ops.delete", {"path": "/tmp/x"}, experience_id="exp-42")
+        record = json.loads(audit.read_text(encoding="utf-8").strip())
+        self.assertEqual(record["deny_category"], "成本过高")
+        self.assertEqual(record["experience_id"], "exp-42")
+        self.assertIn("annotation", record)
+
+
+class TestDenyReasonStats(unittest.TestCase):
+    """Phase 8 要求 2：巡检按理由聚合分布，且不自动改规则。"""
+
+    def _inspect(self, rows):
+        audit = _audit_path()
+        with audit.open("w", encoding="utf-8") as fh:
+            for rule_id, category in rows:
+                fh.write(json.dumps({
+                    "operation": "file_ops.delete", "rule_id": rule_id,
+                    "approved": False, "source": "human", "deny_category": category,
+                }, ensure_ascii=False) + "\n")
+
+        class Store:
+            def recent_run_metrics(self, limit=20):
+                return []
+
+        return inspect_system(Store(), audit, window=5)
+
+    def test_reason_distribution_reported(self) -> None:
+        report = self._inspect([
+            ("fs_delete", "安全红线"), ("fs_delete", "安全红线"),
+            ("fs_delete", "安全红线"), ("fs_delete", "安全红线"),
+            ("net_send", "成本过高"),
+        ])
+        titles = [f["title"] for f in report["findings"] if f["type"] == "hitl_reason"]
+        self.assertTrue(any("过去 5 次 denied" in t and "安全红线 4 次" in t for t in titles))
+
+    def test_rule_review_suggested_but_not_applied(self) -> None:
+        """主导理由重复 >=3 次要给建议，但绝不能自动改 HITL_RULES.md。"""
+        before = RULES.read_text(encoding="utf-8")
+        report = self._inspect([("fs_delete", "安全红线")] * 4)
+        review = [f for f in report["findings"] if f["type"] == "hitl_rule_review"]
+        self.assertTrue(review)
+        self.assertIn("fs_delete", review[0]["title"])
+        self.assertEqual(RULES.read_text(encoding="utf-8"), before)
+
+    def test_no_denials_no_reason_finding(self) -> None:
+        report = self._inspect([])
+        self.assertFalse([f for f in report["findings"] if f["type"] == "hitl_reason"])
+
+
+class TestHumanTaskDispatch(unittest.TestCase):
+    """Phase 8 任务二：human_task 步骤派发、回填与防 AI 代答。"""
+
+    def _delegation(self, tmp: Path):
+        from core.delegation import Delegation
+        from core.orchestrator import Orchestrator
+        from core.types import Plan, Step
+
+        orch = Orchestrator(repo_root=ROOT, provider="mock", verbose=False, auto_hitl="deny")
+        delegation = Delegation(orch)
+        plan = Plan(goal="部署前确认环境", steps=[
+            Step(id="S1", title="查 Docker", instruction="确认 Docker 是否运行", type="human_task"),
+            Step(id="S2", title="汇总", instruction="写摘要"),
+        ])
+        with mock.patch.object(orch, "plan", return_value=plan):
+            payload = delegation.build_plan("部署前确认环境")
+        return delegation, payload
+
+    def test_human_step_has_no_model_or_budget(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        _delegation, payload = self._delegation(tmp)
+        human = next(s for s in payload["steps"] if s["id"] == "S1")
+        agent = next(s for s in payload["steps"] if s["id"] == "S2")
+        self.assertEqual(human["type"], "human_task")
+        self.assertEqual(human["assign_to"], "human")
+        self.assertIsNone(human["model"])
+        self.assertEqual(human["budget_tokens"], 0)
+        self.assertIn("task_complete:", human["dispatch_prompt"])
+        self.assertEqual(agent["type"], "agent_task")
+        self.assertEqual(agent["assign_to"], "agent")
+
+    def test_parse_human_reply_accepts_only_protocol(self) -> None:
+        from core.delegation import Delegation
+
+        self.assertEqual(Delegation.parse_human_reply("task_complete: ok")["kind"], "completed")
+        self.assertEqual(Delegation.parse_human_reply("task_blocked: 没装")["kind"], "blocked")
+        self.assertEqual(Delegation.parse_human_reply("随便写点")["kind"], "invalid")
+        self.assertEqual(Delegation.parse_human_reply("task_complete:   ")["kind"], "invalid")
+        # 宿主无法问人时不得替人类拍板
+        skipped = Delegation.parse_human_reply("task_complete: __skipped__")
+        self.assertEqual(skipped["kind"], "invalid")
+
+    def test_submit_reply_creates_report(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        delegation, payload = self._delegation(tmp)
+        result = delegation.submit_human_reply(
+            payload["session_id"], "S1", "task_complete: Docker 24.0.7 运行中"
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["report"]["status"], "ok")
+        self.assertTrue(result["report"]["data"]["human_task"])
+        self.assertTrue(delegation.human_tasks(payload["session_id"])[0]["answered"])
+
+    def test_blocked_reply_marks_failed(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        delegation, payload = self._delegation(tmp)
+        result = delegation.submit_human_reply(
+            payload["session_id"], "S1", "task_blocked: 没装 Docker"
+        )
+        self.assertEqual(result["kind"], "blocked")
+        self.assertEqual(result["report"]["status"], "failed")
+        self.assertIn("没装 Docker", result["report"]["error"])
+
+    def test_agent_cannot_answer_human_step(self) -> None:
+        """delegate_results 是 AI 通道，交 human_task 报告必须被拒。"""
+        tmp = Path(tempfile.mkdtemp())
+        delegation, payload = self._delegation(tmp)
+        with self.assertRaises(ValueError) as caught:
+            delegation.complete(payload["session_id"], [{"id": "S1", "status": "ok", "summary": "我替你说完成了"}])
+        self.assertIn("human_task", str(caught.exception))
+
+    def test_non_human_step_rejects_human_channel(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        delegation, payload = self._delegation(tmp)
+        with self.assertRaises(ValueError):
+            delegation.submit_human_reply(payload["session_id"], "S2", "task_complete: x")
+
+    def test_invalid_reply_rejected(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        delegation, payload = self._delegation(tmp)
+        with self.assertRaises(ValueError):
+            delegation.submit_human_reply(payload["session_id"], "S1", "我觉得可以")
+
+
+class TestTeachMe(unittest.TestCase):
+    """Phase 8 任务三：Teach_Me 意见重构后必须重新审批。"""
+
+    def _meta(self, tmp: Path, *, hitl, source="def run(p):\n    return {'v': 2}\n"):
+        from core.meta_agent import LLMSkillGenerator
+
+        class LLM:
+            def complete(self, messages, **kwargs):
+                return json.dumps({"name": "brand_new_skill", "source": source})
+
+        return MetaAgent(
+            repo_root=tmp,
+            hitl=hitl,
+            generator=LLMSkillGenerator(LLM(), "META"),
+            skills_dir=tmp / "skills",
+            verbose=False,
+        )
+
+    def _env(self) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "skills").mkdir()
+        (tmp / "skills" / "skill_registry.json").write_text('{"skills": []}', encoding="utf-8")
+        return tmp
+
+    def _skill(self):
+        return GeneratedSkill(
+            name="brand_new_skill", title="t", summary="s",
+            source="def run(p):\n    return {}\n",
+        )
+
+    def test_parse_teach_reply(self) -> None:
+        self.assertEqual(MetaAgent.parse_teach_reply("teach: 加返回值")["kind"], "teach")
+        self.assertEqual(MetaAgent.parse_teach_reply("teach:   ")["kind"], "invalid")
+        self.assertEqual(MetaAgent.parse_teach_reply("y")["kind"], "not_teach")
+        self.assertEqual(MetaAgent.parse_teach_reply("n")["kind"], "not_teach")
+
+    def test_teach_rejects_empty_feedback(self) -> None:
+        from core.meta_agent import MetaGenerationError
+
+        meta = self._meta(self._env(), hitl=None)
+        for feedback in ("", "   "):
+            with self.assertRaises(MetaGenerationError):
+                meta.teach(self._skill(), feedback)
+
+    def test_teach_keeps_skill_name(self) -> None:
+        """意见不能改技能名——改名等于换一个未经审批的新技能。"""
+        meta = self._meta(self._env(), hitl=None)
+        revised = meta.teach(self._skill(), "加返回值")
+        self.assertEqual(revised.name, "brand_new_skill")
+        self.assertNotEqual(revised.source, self._skill().source)
+
+    def test_teach_rejects_unchanged_source(self) -> None:
+        from core.meta_agent import MetaGenerationError
+
+        meta = self._meta(self._env(), hitl=None, source="def run(p):\n    return {}\n")
+        with self.assertRaises(MetaGenerationError) as caught:
+            meta.teach(self._skill(), "改一下")
+        self.assertIn("没有变化", str(caught.exception))
+
+    def test_teach_rejects_non_json(self) -> None:
+        from core.meta_agent import MetaGenerationError
+
+        tmp = self._env()
+
+        class LLM:
+            def complete(self, messages, **kwargs):
+                return "我觉得应该这样改"
+
+        from core.meta_agent import LLMSkillGenerator
+
+        meta = MetaAgent(repo_root=tmp, hitl=None, generator=LLMSkillGenerator(LLM(), "META"),
+                         skills_dir=tmp / "skills", verbose=False)
+        with self.assertRaises(MetaGenerationError):
+            meta.teach(self._skill(), "改一下")
+
+    def test_plain_deny_does_not_trigger_teach(self) -> None:
+        """普通拒绝（没给 teach 意见）必须尊重，不重构。"""
+        tmp = self._env()
+
+        class Hitl:
+            calls = 0
+
+            def require(self, operation, params, **kwargs):
+                Hitl.calls += 1
+                return Decision(False, "meta_write", "人工拒绝", "human", deny_category="方向不对")
+
+        meta = self._meta(tmp, hitl=Hitl())
+        feedbacks = []
+        result = meta.install_with_teach(
+            self._skill(), lambda _skill: feedbacks.append("n") or "n"
+        )
+        self.assertFalse(result.approved)
+        self.assertEqual(Hitl.calls, 1)
+        self.assertEqual(len(feedbacks), 1)
+        self.assertFalse((tmp / "skills" / "brand_new_skill.py").exists())
+
+    def test_teach_round_limit_stops_without_writing(self) -> None:
+        """一直给意见但从不批准 → 达上限停止，且不落盘。"""
+        tmp = self._env()
+
+        class Hitl:
+            calls = 0
+
+            def require(self, operation, params, **kwargs):
+                Hitl.calls += 1
+                return Decision(False, "meta_write", "人工拒绝", "human", deny_category="方向不对")
+
+        class VaryingLLM:
+            def __init__(self):
+                self.i = 0
+
+            def complete(self, messages, **kwargs):
+                self.i += 1
+                return json.dumps({
+                    "name": "brand_new_skill",
+                    "source": f"def run(p):\n    return {{'v': {self.i}}}\n",
+                })
+
+        from core.meta_agent import LLMSkillGenerator
+
+        meta = MetaAgent(repo_root=tmp, hitl=Hitl(), generator=LLMSkillGenerator(VaryingLLM(), "META"),
+                         skills_dir=tmp / "skills", verbose=False)
+        rounds = []
+        result = meta.install_with_teach(
+            self._skill(), lambda _skill: rounds.append(1) or f"teach: 意见{len(rounds)}"
+        )
+        self.assertFalse(result.approved)
+        self.assertEqual(Hitl.calls, MetaAgent.MAX_TEACH_ROUNDS)
+        self.assertEqual(len(rounds), MetaAgent.MAX_TEACH_ROUNDS)
+        self.assertFalse((tmp / "skills" / "brand_new_skill.py").exists())
+
+    def test_teach_then_approve_writes_skill(self) -> None:
+        """一轮意见后通过审批 → 正常落盘注册。"""
+        tmp = self._env()
+
+        class Hitl:
+            calls = 0
+
+            def require(self, operation, params, **kwargs):
+                Hitl.calls += 1
+                return Decision(Hitl.calls >= 2, "meta_write", "x", "human")
+
+        meta = self._meta(tmp, hitl=Hitl())
+        result = meta.install_with_teach(self._skill(), lambda _skill: "teach: 加返回值")
+        self.assertTrue(result.approved)
+        self.assertTrue(result.registered)
+        self.assertEqual(Hitl.calls, 2)
+        self.assertTrue((tmp / "skills" / "brand_new_skill.py").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

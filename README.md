@@ -104,6 +104,17 @@ Phase 3 起，它同时是 **dsh 的一个 Host 插件**：dsh 会话/终端里�
 | 七、筛选口径与未适配清单 | [docs/SKILLS_IMPORT.md](docs/SKILLS_IMPORT.md) | 哪些 skill 不适合（office 需第三方库、webapp 需浏览器、工作流类）、以及"适配三步法" |
 | 八、技能结果压缩 | [core/context.py](core/context.py)、[core/orchestrator.py](core/orchestrator.py) | 注入下一轮 LLM 的结果超过 `context.max_tool_result_bytes`（默认 8KB）时压缩为 total+head，完整结果落 `memory/context_results/` 可回读 |
 
+## Phase 8 迭代内容（HITL 认知摩擦 / 人类任务派发 / 反向教学）
+
+目标：防止人类沦为「无脑审批机器」，让人类承担决策、纠偏与感知角色。
+
+| 任务 | 落地位置 | 关键点 |
+| --- | --- | --- |
+| 一、强制认知摩擦 | [core/hitl.py](core/hitl.py)、[agents/HITL_RULES.md](agents/HITL_RULES.md) | 人工拒绝必须选理由分类（安全红线/成本过高/方向不对/信息不足/时机不对/其他）或写自由文本；`auto-deny`/`non-tty`/`asker-error` 用机器理由**不阻塞**（否则 CI 挂死或被迫伪造审批）；回车/EOF 记「未说明」不卡流程；审计落 `deny_category`/`annotation`/`experience_id` |
+| 二、拒绝理由统计 | [core/meta_agent.py](core/meta_agent.py) | 巡检输出「过去 N 次 denied，原因分布：安全红线 4 次，成本过高 1 次」；主导理由重复 ≥3 次点名相关规则给建议；**只给建议不自动改规则**——规则是安全边界，被监督者自动改监督规则等于权限提升 |
+| 三、人类任务派发 | [core/delegation.py](core/delegation.py)、[core/types.py](core/types.py) | `Step.type` 支持 `human_task`：不分配模型/预算，`assign_to=human`，生成 `dispatch_prompt`；回填只认 `task_complete:` / `task_blocked:`；`delegate_results`（AI 通道）交 human_task 报告**直接拒绝**；`__skipped__` 哨兵被拒（不得替人类拍板）；blocked → failed 并写明原因 |
+| 四、反向教学 Teach_Me | [core/meta_agent.py](core/meta_agent.py) | 审批时回 `teach: <意见>`，MOSS 重构技能包后**重新提交审批**；意见不是批准（不写盘不注册）；技能名不可被意见带偏；轮数上限 3，超限停止且不落盘；普通拒绝不触发重构 |
+
 ## Phase 7 迭代内容（原生子 Agent 委派，替代内部 Worker 执行）
 
 MOSS 只做「拆解 / 审查 / 记忆」，执行交给 dsh 原生派生的子 Agent：
@@ -198,7 +209,7 @@ MOSS-Lite/
 │   ├── models.json           # 模型池（fast/balanced/deep）+ 真实 api_model
 │   └── settings.json         # provider / critic / HITL / 记忆 / Meta-Agent 开关
 ├── scripts/verify.sh         # 一键自检（单测 + 插件冒烟）
-├── tests/test_smoke.py       # 192 个主测试
+├── tests/test_smoke.py       # 217 个主测试
 ├── tests/test_negative.py    # 9 条负样本验收
 ├── requirements.txt          # 运行时零依赖（可选扩展见文件注释）
 └── README.md
@@ -653,7 +664,7 @@ python -m core.main --provider openai "获取本地系统信息并生成一句�
 python -m unittest discover -s tests -v
 ```
 
-**201 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
+**226 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
 
 - 技能检索 / 两级渲染 / 未知技能纠正；
 - 按需加载闭环（首轮无详情、次轮有详情）；
