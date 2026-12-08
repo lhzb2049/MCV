@@ -3158,5 +3158,86 @@ class TestStdlibDeepSeekAdapter(unittest.TestCase):
                 DeepSeekAdapter(base_url="http://127.0.0.1:1/v1")
 
 
+class TestTokenOptimizations(unittest.TestCase):
+    """token 优化的行为回归：可以压缩上下文，但不能拿掉可判信息。"""
+
+    def _mini(self):
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        orchestration = Orchestrator(
+            repo_root=mini, settings_path=settings, provider="mock", verbose=False, auto_hitl="deny"
+        )
+        return orchestration
+
+    def test_catalog_text_drops_duplicate_title(self) -> None:
+        registry = SkillRegistry(REGISTRY)
+        text = registry.catalog_text()
+        self.assertNotIn(" —— ", text)
+        for name in registry.names():
+            self.assertIn(name, text)
+
+    def test_continuation_history_compresses_skill_package(self) -> None:
+        from core.types import Message
+
+        messages = [
+            Message("system", "sys"),
+            Message("system", "[SKILL_PACKAGE] skill: code_review\n" + "params/returns/example " * 80,
+                    name="skill_package"),
+            Message("assistant", "call"),
+        ]
+        history = Orchestrator._continuation_history(messages)
+        self.assertEqual(len(history), 2)
+        self.assertIn("已加载技能", history[0].content)
+        self.assertIn("code_review", history[0].content)
+        self.assertLess(len(history[0].content), 400)
+
+    def test_review_keeps_full_data(self) -> None:
+        from core.types import Plan, Step, WorkerReport
+
+        orchestration = self._mini()
+        plan = Plan(goal="g", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="s",
+                                data={"raw": {"cpu": 24}, "ts": "2026-12-08"})]
+        captured: dict = {}
+
+        class FakeReply:
+            parsed = {"verdict": "pass", "issues": []}
+            pool = "fast"
+            model = "m"
+
+        def fake_call(agent, **kwargs):
+            captured["task"] = kwargs.get("task")
+            return FakeReply()
+
+        with mock.patch.object(orchestration.bus, "call_agent", side_effect=fake_call):
+            orchestration.review("g", plan, reports)
+        task = captured["task"]
+        self.assertIn('"raw"', task)  # 回归：隐藏 data 会让 Critic 判“不可追溯”
+        json.loads(task)  # 降级后也必须是合法 JSON
+
+    def test_debate_uses_compact_prompt(self) -> None:
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestration = self._mini()
+        plan = Plan(goal="g", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="s")]
+        prompts: list[str] = []
+
+        def fake_call(agent, **kwargs):
+            if agent == "worker":
+                prompts.append(str(kwargs.get("agent_prompt") or ""))
+                return SimpleNamespace(parsed={"summary": "ok"}, text="")
+            return SimpleNamespace(parsed={"verdict": "revise", "issues": ["x"]}, text="")
+
+        with mock.patch.object(orchestration.bus, "call_agent", side_effect=fake_call):
+            orchestration._debate("g", plan, reports, {"verdict": "revise", "issues": ["x"]})
+        self.assertTrue(prompts)
+        self.assertIn("辩论", prompts[0])
+        self.assertLess(len(prompts[0]), 400)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
