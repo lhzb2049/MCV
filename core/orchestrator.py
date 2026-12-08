@@ -1115,18 +1115,11 @@ class Orchestrator:
 
     # ------------------------------------------------------------------ 复核
     def review(self, task: str, plan: Plan, reports: list[WorkerReport]) -> dict[str, Any]:
-        # token 优化：审查员只需要"结论 + 状态 + 用到的技能"，不需要完整 data 载荷；
-        # 完整内容若真要查，Worker 汇报里已带摘要，Critic 的职责是判质量而非复述数据。
+        # token 优化：只压缩过长的 summary；data 必须保留——
+        # 评审实测表明隐藏 data 会让 Critic 判"可追溯性缺失"并触发 revise/辩论（回归）。
         slim_reports = []
         for report in reports:
             item = report.to_dict()
-            data = item.get("data")
-            if isinstance(data, dict) and data:
-                keys = list(data.keys())
-                item["data"] = {
-                    "_keys": keys[:12],
-                    "_note": "字段已省略，审查只需结论与状态；需要细节请让 Worker 重报",
-                }
             summary = str(item.get("summary") or "")
             if len(summary) > 400:
                 item["summary"] = summary[:400] + f"…（截断 {len(summary) - 400} 字）"
