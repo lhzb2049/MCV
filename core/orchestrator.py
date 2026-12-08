@@ -1052,13 +1052,29 @@ class Orchestrator:
 
     @staticmethod
     def _continuation_history(messages: list[Message]) -> list[Message]:
-        """把上一轮消息（含技能详情包）整理成可继续追问的历史。"""
+        """把上一轮消息（含技能详情包）整理成可继续追问的历史。
+
+        token 优化：技能详情包（`skill_package`）在一次 `call_agent` 内部已经注入过，
+        续轮时模型只需"调用协议 + 已加载技能名"，不需要再读一遍 params/returns/example。
+        这里把它压成一行提示，避免每轮工具循环都重发 1~1.2KB 全文。
+        """
 
         out: list[Message] = []
         for idx, msg in enumerate(messages):
             if idx == 0 and msg.role == "system":
                 continue  # 系统 Prompt 由 MessageBus 每轮重新拼装
-            if msg.role == "system":
+            if msg.role == "system" and (msg.name or "") == "skill_package":
+                loaded = str(msg.content).splitlines()[0].replace("[SKILL_PACKAGE] skill:", "").strip()
+                out.append(
+                    Message(
+                        "user",
+                        f"[已加载技能] {loaded}：调用协议仍是只输出 JSON "
+                        '{"type":"skill_call","skill":"<名>","params":{...}}；'
+                        "参数与返回结构见上一条详情包，如需重看请重新 Load_Skill。",
+                        name="skill_package_digest",
+                    )
+                )
+            elif msg.role == "system":
                 out.append(Message("user", msg.content, name=msg.name or "skill_package"))
             else:
                 out.append(msg)
@@ -1082,15 +1098,47 @@ class Orchestrator:
 
     # ------------------------------------------------------------------ 复核
     def review(self, task: str, plan: Plan, reports: list[WorkerReport]) -> dict[str, Any]:
+        # token 优化：审查员只需要"结论 + 状态 + 用到的技能"，不需要完整 data 载荷；
+        # 完整内容若真要查，Worker 汇报里已带摘要，Critic 的职责是判质量而非复述数据。
+        slim_reports = []
+        for report in reports:
+            item = report.to_dict()
+            data = item.get("data")
+            if isinstance(data, dict) and data:
+                keys = list(data.keys())
+                item["data"] = {
+                    "_keys": keys[:12],
+                    "_note": "字段已省略，审查只需结论与状态；需要细节请让 Worker 重报",
+                }
+            summary = str(item.get("summary") or "")
+            if len(summary) > 400:
+                item["summary"] = summary[:400] + f"…（截断 {len(summary) - 400} 字）"
+            slim_reports.append(item)
+
         payload = {
             "task": task,
             "plan": plan.to_dict(),
-            "reports": [r.to_dict() for r in reports],
+            "reports": slim_reports,
         }
+        rendered = json.dumps(payload, ensure_ascii=False)
+        if len(rendered) > 6000:
+            # 结构化降级：整段超限时改发最小可判集合，避免硬切 JSON 破坏可解析性。
+            rendered = json.dumps(
+                {
+                    "task": task,
+                    "plan": {"goal": plan.goal, "steps": [s.title for s in plan.steps]},
+                    "reports": [
+                        {"step_id": r.step_id, "status": r.status, "summary": str(r.summary)[:300]}
+                        for r in reports
+                    ],
+                    "_note": "载荷超限已降级为最小可判集合",
+                },
+                ensure_ascii=False,
+            )
         reply = self.bus.call_agent(
             agent="critic",
             agent_prompt=self.agent_prompts["critic"],
-            task=json.dumps(payload, ensure_ascii=False)[:6000],
+            task=rendered,
             complexity=0.2,
             provider=self.provider,
         )
