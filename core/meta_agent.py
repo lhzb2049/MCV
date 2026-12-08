@@ -334,6 +334,49 @@ class LLMSkillGenerator:
             example=data.get("example") if isinstance(data.get("example"), dict) else {},
         )
 
+    def revise(self, skill: GeneratedSkill, feedback: str) -> dict[str, Any]:
+        """按人类意见重构技能包，返回解析后的 JSON dict（Phase 8 Teach_Me）。
+
+        只产出新源码，不写盘——审批与落盘由 MetaAgent.install_skill 负责。
+        """
+
+        payload = json.dumps(
+            {
+                "mode": "teach_revision",
+                "human_feedback": feedback,
+                "current_skill": {
+                    "name": skill.name,
+                    "title": skill.title,
+                    "summary": skill.summary,
+                    "risk": skill.risk,
+                    "source": skill.source,
+                },
+                "requirement": (
+                    "按 human_feedback 修改 current_skill.source，保持 name 不变、"
+                    "保留 run(params) 入口、只返回完整技能包 JSON（字段同生成协议）。"
+                    "不要解释，不要省略未改动的部分。"
+                ),
+            },
+            ensure_ascii=False,
+            default=str,
+        )[:8000]
+
+        try:
+            text = self.llm.complete(
+                [Message("system", self.prompt), Message("user", payload)],
+                model=self.model,
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
+                meta={"agent": "meta", "mode": "teach"},
+            )
+        except Exception as exc:
+            raise MetaGenerationError(f"Teach_Me 重构失败：{exc}") from exc
+
+        data = parse_json_maybe(text)
+        if not isinstance(data, dict):
+            raise MetaGenerationError("Teach_Me 没有返回可解析的 JSON 技能包")
+        return data
+
 
 class MetaAgent:
     def __init__(
@@ -428,6 +471,46 @@ class MetaAgent:
         return self.install_skill(skill)
 
     # ------------------------------------------------------------------ 安装
+    # ------------------------------------------------------------ Teach_Me
+    def teach(self, skill: GeneratedSkill, feedback: str) -> GeneratedSkill:
+        """按人类的自然语言意见重构技能包（Phase 8 任务三）。
+
+        只返回新技能包，**不写盘、不注册**——必须重新走 install_skill 的完整审批。
+        人类意见是「怎么改」的说明，不是「批准」；把它当批准就等于绕过 HITL。
+        """
+
+        note = (feedback or "").strip()
+        if not note:
+            raise MetaGenerationError("Teach_Me 意见不能为空")
+        if len(note) > 2000:
+            note = note[:2000]
+
+        revise = getattr(self.generator, "revise", None)
+        if not callable(revise):
+            raise MetaGenerationError("当前技能生成器不支持 Teach_Me 重构（缺少 revise 方法）")
+
+        data = revise(skill, note)
+        if not isinstance(data, dict):
+            raise MetaGenerationError("Teach_Me 没有返回可解析的 JSON 技能包")
+
+        source = str(data.get("source") or "").strip()
+        if not source:
+            raise MetaGenerationError("Teach_Me 返回的技能包缺少 source")
+        # 技能名不允许被意见带偏：改名等于换一个未经审批的新技能
+        revised = GeneratedSkill(
+            name=skill.name,
+            title=str(data.get("title") or skill.title),
+            summary=str(data.get("summary") or skill.summary),
+            source=source,
+            risk=str(data.get("risk") or skill.risk),
+            tags=[str(t) for t in (data.get("tags") or skill.tags)],
+            params=data.get("params") if isinstance(data.get("params"), dict) else skill.params,
+            returns=data.get("returns") if isinstance(data.get("returns"), dict) else skill.returns,
+        )
+        if revised.source.strip() == skill.source.strip():
+            raise MetaGenerationError("Teach_Me 重构后源码没有变化，请给出更具体的意见")
+        return revised
+
     def install_skill(self, skill: GeneratedSkill) -> MetaResult:
         """校验 → 展示源码 → HITL → 写盘并注册（学习闭环也会复用）。"""
 
@@ -449,6 +532,8 @@ class MetaAgent:
                 "sha256": hashlib.sha256(skill.source.encode("utf-8")).hexdigest()[:16],
                 # 审批必须看得见要落盘并会被执行的代码（截断展示，hash 用于核对完整内容）
                 "source": skill.source[:4000],
+                # Phase 8：告诉人类可以只给意见，不必自己写代码
+                "teach_me": "回复 teach: <你的修改意见>，MOSS 会按意见重构后重新提交审批",
             },
         )
         if not decision.approved:
@@ -479,6 +564,70 @@ class MetaAgent:
             path=str(path),
             reason="已写入并注册",
         )
+
+    # ------------------------------------------------------- Teach_Me 闭环
+    #: 人类连续给意见的次数上限。防止"改一版→再改一版"无限循环烧 token。
+    MAX_TEACH_ROUNDS = 3
+
+    @staticmethod
+    def parse_teach_reply(text: str) -> dict[str, Any]:
+        """解析审批时的 `teach: <意见>`。返回 {"kind","feedback","error"}。
+
+        只认 `teach:` 前缀——其他输入仍按普通审批处理，不改变 y/N 语义。
+        """
+
+        raw = (text or "").strip()
+        if not raw.lower().startswith("teach:"):
+            return {"kind": "not_teach", "feedback": "", "error": ""}
+        feedback = raw[len("teach:") :].strip()
+        if not feedback:
+            return {"kind": "invalid", "feedback": "", "error": "teach: 后面要写具体意见"}
+        return {"kind": "teach", "feedback": feedback[:2000], "error": ""}
+
+    def install_with_teach(
+        self,
+        skill: GeneratedSkill,
+        feedback_fn: Callable[[GeneratedSkill], str | None],
+    ) -> MetaResult:
+        """Teach_Me 闭环：审批被拒时若人类给了意见，就重构后重新提交审批。
+
+        feedback_fn(skill) 返回 `teach: ...` 意见则继续；返回 None 表示人类放弃，
+        流程结束。每一轮重构都必须重新走 install_skill 的完整校验与审批——
+        意见本身不是批准。
+        """
+
+        current = skill
+        for round_no in range(1, self.MAX_TEACH_ROUNDS + 1):
+            result = self.install_skill(current)
+            if result.approved:
+                if round_no > 1:
+                    self._say(f"[Meta-Agent] Teach_Me 第 {round_no} 版通过审批")
+                return result
+
+            feedback = feedback_fn(current)
+            if feedback is None:
+                return result
+            parsed = self.parse_teach_reply(feedback)
+            if parsed["kind"] != "teach":
+                # 人类没给意见（普通拒绝）→ 尊重拒绝，不重构
+                return result
+
+            self._say(f"[Meta-Agent] Teach_Me 第 {round_no} 轮：按意见重构后重新提交审批")
+            try:
+                current = self.teach(current, parsed["feedback"])
+            except MetaGenerationError as exc:
+                reason = f"Teach_Me 重构失败，已停止（未写入任何文件）：{exc}"
+                self._say(f"[Meta-Agent] {reason}")
+                return MetaResult(
+                    triggered=True, approved=False, skill=skill.name, reason=reason
+                )
+
+        reason = (
+            f"Teach_Me 已达上限 {self.MAX_TEACH_ROUNDS} 轮仍未通过审批，"
+            "停止重构（未写入任何文件）；请人工直接编写或调整意见后重试"
+        )
+        self._say(f"[Meta-Agent] {reason}")
+        return MetaResult(triggered=True, approved=False, skill=skill.name, reason=reason)
 
     # ------------------------------------------------------------------ 自愈
     def heal_code(self, *, apply: bool = False, root: str | Path | None = None) -> dict[str, Any]:
