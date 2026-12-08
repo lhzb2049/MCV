@@ -27,6 +27,14 @@ Phase 8 已支持 `human_task` 步骤类型，但 planner 解析不传 `type`、
 - `bash scripts/verify.sh`：文档检查 231/222；隔离自检通过；
 - `node dsh-plugin/test/tool_smoke.mjs`：55 PASS（新增 `moss_human` 注册/列表/AI 代答拒绝）。
 
+## 补充：回填后直接给下一步（2026-12-08）
+
+`moss_human` 的 list/reply 现在返回 `next`：
+`{pending_agent_steps, pending_human_steps, ready_to_complete, next_action, hint}`。
+桥事件 `human_tasks` / `human_task_reply` 带同字段；插件工具 summary 直接给 hint。
+实测：reply 后 `next.pending_agent_steps=["S1"]`、`next_action=delegate_results`；
+收口后再 list，`ready_to_complete=true`。
+
 ## 未做 / 未验证 / 风险
 
 - 真实模型 planner 是否稳定输出 `human_task` 未验证（提示词未改；只有显式要求“让人来做”时才会用）；

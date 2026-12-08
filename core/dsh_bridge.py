@@ -222,7 +222,15 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.human_tasks:
                 items = obj.human_tasks(session)
-                emit({"type": "human_tasks", "session_id": session, "count": len(items), "items": items})
+                emit(
+                    {
+                        "type": "human_tasks",
+                        "session_id": session,
+                        "count": len(items),
+                        "items": items,
+                        "next": obj.pending_reports(session),
+                    }
+                )
                 return 0
             step = (args.human_step or "").strip()
             text = (args.human_text or "").strip()
@@ -239,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         except (FileNotFoundError, ValueError) as exc:
             emit({"type": "error", "error": "human_task_failed", "detail": str(exc)})
             return 1
-        emit({"type": "human_task_reply", **result})
+        emit({"type": "human_task_reply", **result, "next": obj.pending_reports(session)})
         return 0
 
     if args.delegations:

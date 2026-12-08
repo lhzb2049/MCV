@@ -200,6 +200,7 @@ assert(Boolean(humanTool), '注册 moss_human 工具')
 const humanList = await humanTool.execute({ action: 'list', session_id: delegatePlan.subagent_plan.session_id })
 assert(humanList.ok === true, '列出 human_task')
 assert(humanList.count === 0, '无人类步骤时 count=0')
+assert(humanList.next && humanList.next.ready_to_complete === true, '列表返回下一步提示')
 const humanBad = await humanTool.execute({
   action: 'reply',
   session_id: delegatePlan.subagent_plan.session_id,

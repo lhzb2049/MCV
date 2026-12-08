@@ -393,6 +393,10 @@ moss(delegate_session="dlg-...", delegate_results=[...AI 步骤报告...])
 桥层等价命令（`core.dsh_bridge`）：`--human-tasks --human-task-session <id>`、
 `--human-reply --human-task-session <id> --human-step <id> --human-text "<回填>"`。
 
+`moss_human` 的 list/reply 都会带回 `next`：
+`{pending_agent_steps, pending_human_steps, ready_to_complete, next_action, hint}`，
+宿主照 `hint` 一次调用即可收口（如 `next_action=delegate_results` → 收集这些 AI 步骤报告后调 moss）。
+
 约束：human_task 步骤只能由人类回填（`submit_human_reply`），不接受 AI 代答；
 人类结论只来自回填文本，不进模型；未回填的会话保持 `input_required` 语义。
 

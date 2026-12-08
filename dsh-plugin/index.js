@@ -794,6 +794,7 @@ function humanTaskTool(cfg) {
           items: { type: 'array' },
           step_id: { type: 'string' },
           kind: { type: 'string' },
+          next: { type: 'object' },
           error: { type: 'string' },
         },
       },
@@ -833,9 +834,23 @@ function humanTaskTool(cfg) {
         return { ok: false, summary: String(event.detail || 'human 操作失败'), error: String(event.error || '') }
       }
       if (event.type === 'human_tasks') {
-        return { ok: true, summary: `待人类回填 ${event.count ?? 0} 步`, count: event.count ?? 0, items: event.items || [] }
+        const next = event.next && typeof event.next === 'object' ? event.next : {}
+        return {
+          ok: true,
+          summary: `待人类回填 ${event.count ?? 0} 步${next.hint ? `；${next.hint}` : ''}`,
+          count: event.count ?? 0,
+          items: event.items || [],
+          next,
+        }
       }
-      return { ok: true, summary: `已记录人类回填（${event.kind || 'unknown'}）`, step_id: event.step_id, kind: event.kind }
+      const next = event.next && typeof event.next === 'object' ? event.next : {}
+      return {
+        ok: true,
+        summary: `已记录人类回填（${event.kind || 'unknown'}）${next.hint ? `；${next.hint}` : ''}`,
+        step_id: event.step_id,
+        kind: event.kind,
+        next,
+      }
     },
   }
 }

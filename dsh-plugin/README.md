@@ -8,7 +8,7 @@
 - 主动学习：`task` 以「学习 」开头会走 GitHub 寻源，返回简报与候选（`pending`）；再用 `learn_pick=N` 吸收，新技能热加载；
 - 一键续跑：`POST /moss-resume` 接收 reports 并复用原会话 provider（数据接口，无 UI 按钮）。
 - 台账/交接：`moss_delegations` 查未回执派单，`moss_handoff` 读写 L1 交接（≤4KB）；
-- 人类任务：`moss_human` 列 `human_task` 步骤 / 提交人类回填（task_complete / task_blocked）；
+- 人类任务：`moss_human` 列 `human_task` 步骤 / 提交人类回填（task_complete / task_blocked），返回 `next` 指引下一步；
 - 宿主 LLM：`provider="host"` 经 dsh `ctx.llm` 调用真实 DeepSeek（无需 MOSS_API_KEY），token/缓存命中来自宿主 usage；
 - 原生委派：`delegate=true` 先返回 `subagent_plan`，宿主用 `subagent` 工具执行后带 `delegate_results` 续跑，Critic 通过即写记忆；
 - 规划前澄清：`grill=true` 先按影响×不确定性问关键问题，再用精炼后的任务执行；`grill_answers="1,2,?,1"` 提供答案，未答项记为默认假设；

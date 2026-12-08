@@ -2235,12 +2235,17 @@ class TestDelegation(unittest.TestCase):
 
         tasks = delegation.human_tasks(session)
         self.assertEqual([item["id"] for item in tasks], ["S2"])
+        pending = delegation.pending_reports(session)
+        self.assertEqual(pending["pending_agent_steps"], ["S1"])
+        self.assertEqual(pending["pending_human_steps"], ["S2"])
+        self.assertFalse(pending["ready_to_complete"])
         with self.assertRaises(ValueError):
             delegation.complete(session, [{"id": "S2", "status": "ok", "summary": "AI 代答"}])
 
         delegation.submit_human_reply(session, "S2", "task_complete: 已装好")
         result = delegation.complete(session, [{"id": "S1", "status": "ok", "summary": "ok", "data": {}}])
         self.assertEqual(result["status"], "completed")
+        self.assertTrue(delegation.pending_reports(session)["ready_to_complete"])
         self.assertIn("已装好", result["final_answer"] if "final_answer" in result else str(result))
 
     def test_complete_runs_critic_and_saves_experience(self) -> None:
@@ -3101,6 +3106,9 @@ class TestHumanTaskBridge(unittest.TestCase):
         reply_events = [json.loads(line) for line in replied.stdout.splitlines() if line.strip()]
         reply = next(item for item in reply_events if item["type"] == "human_task_reply")
         self.assertEqual(reply["kind"], "completed")
+        self.assertEqual(reply["next"]["pending_agent_steps"], ["S1"])
+        self.assertFalse(reply["next"]["ready_to_complete"])
+        self.assertEqual(reply["next"]["next_action"], "delegate_results")
 
         # AI 通道替人类作答必须被拒
         bad = run(
@@ -3118,6 +3126,10 @@ class TestHumanTaskBridge(unittest.TestCase):
         result = next(item for item in done_events if item["type"] == "delegation")
         self.assertEqual(result["status"], "completed")
         self.assertIn("已装好", result["final_answer"])
+        final_list = run("--human-tasks", "--human-task-session", session)
+        final_events = [json.loads(line) for line in final_list.stdout.splitlines() if line.strip()]
+        ready = next(item for item in final_events if item["type"] == "human_tasks")["next"]
+        self.assertTrue(ready["ready_to_complete"])
 
 
 class TestGrillBridge(unittest.TestCase):

@@ -213,6 +213,57 @@ class Delegation:
             if str(step.get("type") or AI_TASK_TYPE) == HUMAN_TASK_TYPE
         ]
 
+    def pending_reports(self, session_id: str) -> dict[str, Any]:
+        """还缺什么才能收口：AI 步骤报告 / 人类回填，以及下一步建议。"""
+
+        payload = self._load(session_id)
+        if payload is None:
+            raise FileNotFoundError(f"委派会话不存在：{session_id}")
+        steps = payload.get("steps") or []
+        human_answered = {
+            str(item.get("step_id"))
+            for item in (payload.get("human_replies") or [])
+            if isinstance(item, dict)
+        }
+        reported = {
+            str(item.get("step_id"))
+            for item in (payload.get("reports") or [])
+            if isinstance(item, dict)
+        }
+        pending_agent = [
+            str(step.get("id"))
+            for step in steps
+            if str(step.get("type") or AI_TASK_TYPE) == AI_TASK_TYPE
+            and str(step.get("id")) not in reported
+        ]
+        pending_human = [
+            str(step.get("id"))
+            for step in steps
+            if str(step.get("type") or AI_TASK_TYPE) == HUMAN_TASK_TYPE
+            and str(step.get("id")) not in human_answered
+        ]
+        ready = not pending_agent and not pending_human
+        if ready:
+            next_action = "complete"
+            hint = "所有步骤都已就绪：调用 moss(delegate_session=...) 并传空数组或已收齐的报告即可收口"
+        elif pending_agent:
+            next_action = "delegate_results"
+            hint = (
+                f"派发并收集这些 AI 步骤的报告：{', '.join(pending_agent)}；"
+                f"然后 moss(delegate_session=..., delegate_results=[...])"
+            )
+        else:
+            next_action = "human_reply"
+            hint = f"等待人类回填：{', '.join(pending_human)}（moss_human action=reply）"
+        return {
+            "session_id": session_id,
+            "pending_agent_steps": pending_agent,
+            "pending_human_steps": pending_human,
+            "ready_to_complete": ready,
+            "next_action": next_action,
+            "hint": hint,
+        }
+
     def submit_human_reply(self, session_id: str, step_id: str, reply: str) -> dict[str, Any]:
         """记录人类对某个 human_task 的回填，并生成对应的 WorkerReport。
 

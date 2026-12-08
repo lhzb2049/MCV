@@ -38,7 +38,7 @@ all plugin smoke checks passed
 
 ```bash
 python -m unittest discover -s tests -v      # 231 个用例
-node dsh-plugin/test/tool_smoke.mjs          # 55 项 PASS
+node dsh-plugin/test/tool_smoke.mjs          # 56 项 PASS
 python scripts/check_docs.py                 # 链接/代码路径/计数/归档索引
 python scripts/check_isolation.py            # 内容哈希兜底：测试不写真实 memory
 
