@@ -24,6 +24,25 @@ from typing import Any, Callable
 FENCED_JSON_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
 AFFIRMATIVE = {"y", "yes", "是", "确认", "approve", "ok"}
 
+# 人类拒绝时可选的理由分类（Phase 8：强制认知摩擦）。
+# 目的不是收集措辞，而是逼人类说出"为什么"，避免闭眼按 N 变成无脑审批机器。
+DENY_REASONS: dict[str, str] = {
+    "1": "安全红线",
+    "2": "成本过高",
+    "3": "方向不对",
+    "4": "信息不足",
+    "5": "时机不对",
+    "6": "其他（自由说明）",
+}
+
+# 非人工拒绝（auto-deny / non-tty / asker-error）没有人类可问，用机器可推导的理由，
+# 保证统计口径干净，同时**不阻塞** fail-closed 决策。
+MACHINE_DENY_REASON = {
+    "auto-deny": "策略强制拒绝（MOSS_HITL_AUTO=deny）",
+    "non-tty": "非交互环境无法询问，按 fail-closed 拒绝",
+    "asker-error": "宿主审批通道异常，按 fail-closed 拒绝",
+}
+
 
 class HitlConfigError(RuntimeError):
     """HITL_RULES.md 缺失或其中的 JSON 不可解析。"""
@@ -47,6 +66,12 @@ class Decision:
     rule_id: str | None = None
     reason: str = ""
     source: str = "policy"  # policy | human | auto-approve | auto-deny | non-tty
+    # Phase 8：拒绝理由分类（DENY_REASONS 的值，或机器理由）；批准时为空。
+    deny_category: str = ""
+    # 人类自由补充说明；分类选「其他」时必填。
+    annotation: str = ""
+    # 关联的经验条目 id（由调用方传入，用于把拒绝理由沉淀到经验库）。
+    experience_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -54,6 +79,9 @@ class Decision:
             "rule_id": self.rule_id,
             "reason": self.reason,
             "source": self.source,
+            "deny_category": self.deny_category,
+            "annotation": self.annotation,
+            "experience_id": self.experience_id,
         }
 
 
@@ -158,6 +186,7 @@ class HITLInterceptor:
         params: dict[str, Any] | None = None,
         *,
         context: str = "",
+        experience_id: str = "",
     ) -> Decision:
         rule = self.match(operation, params)
         if rule is None:
@@ -167,7 +196,14 @@ class HITLInterceptor:
             decision = Decision(True, rule.id, f"[auto-approve] {rule.reason}", "auto-approve")
             return self._finish(decision, operation, params)
         if self.auto == "deny":
-            decision = Decision(False, rule.id, f"[auto-deny] {rule.reason}", "auto-deny")
+            decision = Decision(
+                False,
+                rule.id,
+                f"[auto-deny] {rule.reason}",
+                "auto-deny",
+                deny_category=MACHINE_DENY_REASON["auto-deny"],
+                experience_id=experience_id,
+            )
             return self._finish(decision, operation, params)
 
         if self._asker is not None:
@@ -175,9 +211,21 @@ class HITLInterceptor:
             try:
                 decision = self._asker(rule, operation, params or {})
             except Exception as exc:
-                decision = Decision(False, rule.id, f"审批通道异常：{exc}", "asker-error")
+                decision = Decision(
+                    False,
+                    rule.id,
+                    f"审批通道异常：{exc}",
+                    "asker-error",
+                    deny_category=MACHINE_DENY_REASON["asker-error"],
+                )
             if decision.rule_id is None:
                 decision.rule_id = rule.id
+            decision.experience_id = decision.experience_id or experience_id
+            # 宿主通道若没给分类，按来源补机器理由（不追问宿主，宿主可能不是人类）
+            if not decision.approved and not decision.deny_category:
+                decision.deny_category = MACHINE_DENY_REASON.get(
+                    decision.source, "宿主审批通道拒绝（未提供理由）"
+                )
             return self._finish(decision, operation, params)
 
         if not self._interactive():
@@ -187,6 +235,8 @@ class HITLInterceptor:
                 "非交互环境（stdin 不是 TTY），按 fail-closed 原则拒绝；"
                 "可用 --yes / MOSS_HITL_AUTO=approve 显式授权",
                 "non-tty",
+                deny_category=MACHINE_DENY_REASON["non-tty"],
+                experience_id=experience_id,
             )
             return self._finish(decision, operation, params)
 
@@ -203,13 +253,60 @@ class HITLInterceptor:
         except (EOFError, KeyboardInterrupt):
             answer = ""
         approved = str(answer).strip().lower() in AFFIRMATIVE
+        if approved:
+            decision = Decision(True, rule.id, "人工批准", "human", experience_id=experience_id)
+            return self._finish(decision, operation, params)
+
+        # Phase 8：人工拒绝必须给出理由，避免"闭眼按 N"。
+        # 询问失败（EOF/Ctrl-C）时不能卡死流程，按"未说明"落库并保持拒绝。
+        category, annotation = self._ask_deny_reason(rule, operation)
         decision = Decision(
-            approved=approved,
+            approved=False,
             rule_id=rule.id,
-            reason="人工批准" if approved else "人工拒绝（默认 N）",
+            reason="人工拒绝（默认 N）",
             source="human",
+            deny_category=category,
+            annotation=annotation,
+            experience_id=experience_id,
         )
         return self._finish(decision, operation, params)
+
+    def _ask_deny_reason(self, rule: HitlRule, operation: str) -> tuple[str, str]:
+        """拒绝时要求人类选一个理由分类；选「其他」必须写一句说明。
+
+        返回 (分类, 说明)。任何读取失败都回退到「未说明」——决策本身已 fail-closed，
+        这里绝不能因为收集理由而把流程卡死或改成批准。
+        """
+
+        options = "\n".join(f"    {key}. {label}" for key, label in DENY_REASONS.items())
+        prompt = (
+            f"\n[HITL] 已拒绝 {operation}（规则 {rule.id}）。请说明理由，帮助系统改进：\n"
+            f"{options}\n"
+            f"  选择 [1-{len(DENY_REASONS)}，直接回车=未说明]: "
+        )
+        try:
+            raw = self._input(prompt) if self._input else input(prompt)
+        except (EOFError, KeyboardInterrupt):
+            return "未说明", ""
+
+        choice = str(raw).strip()
+        label = DENY_REASONS.get(choice)
+        if label is None:
+            # 允许直接输入自由文本作为理由，不必先选分类
+            if choice:
+                return "其他（自由说明）", choice[:500]
+            return "未说明", ""
+
+        if not label.startswith("其他"):
+            return label, ""
+
+        note_prompt = "  请用一句话说明具体问题（必填，直接回车=未说明）: "
+        try:
+            note = self._input(note_prompt) if self._input else input(note_prompt)
+        except (EOFError, KeyboardInterrupt):
+            return label, ""
+        note = str(note).strip()[:500]
+        return (label, note) if note else ("未说明", "")
 
     def _interactive(self) -> bool:
         if self._input is not None:
@@ -222,6 +319,10 @@ class HITLInterceptor:
     def _finish(self, decision: Decision, operation: str, params: dict[str, Any] | None) -> Decision:
         flag = "[通过]" if decision.approved else "[拒绝]"
         self._output(f"[HITL] {flag} {operation}（规则 {decision.rule_id or '无'} / {decision.source}）")
+        if not decision.approved and decision.deny_category:
+            self._output(f"[HITL]   拒绝理由：{decision.deny_category}")
+            if decision.annotation:
+                self._output(f"[HITL]   补充说明：{decision.annotation}")
         if self.audit_path is not None:
             try:
                 self.audit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -233,6 +334,10 @@ class HITLInterceptor:
                     "approved": decision.approved,
                     "source": decision.source,
                     "reason": decision.reason,
+                    # Phase 8：拒绝理由分类 + 自由说明 + 关联经验 id
+                    "deny_category": decision.deny_category,
+                    "annotation": decision.annotation,
+                    "experience_id": decision.experience_id,
                 }
                 with self.audit_path.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(record, ensure_ascii=False) + "\n")
