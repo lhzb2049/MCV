@@ -108,3 +108,20 @@ Teach_Me 3 个闭环场景：一轮意见后通过（审批 2 次、落盘）/ �
 未改 `D:/MOSS-Lite` 工作区；未提交 main；未引入依赖；未绕过 HITL；
 未改外部契约（exit code / 工具 schema / 事件名，新增事件 `human_task_reply`）；
 全仓无 Key 落盘。
+
+
+---
+
+## lead 复核与合并（2026-12-08）
+
+- 分支 `feat/phase8-hitl-cognitive`（`0077020`）基于 main 变基，合并为 fast-forward；
+- 合并后 `bash scripts/verify.sh`：228 用例 / 219 主测试 / 51 插件 PASS / 18 文件文档检查 / 隔离自检通过；
+- 抽查的安全语义：
+  - `core/hitl.py`：只有 `AFFIRMATIVE` 才批准；人工拒绝必须选理由，EOF/回车 → 「未说明」且保持拒绝；
+    非人工来源（auto-deny/non-tty/asker-error）用机器理由，不阻塞 fail-closed；
+  - `core/delegation.py`：`complete()` 对 human_task 步骤直接抛错，禁止 AI 用 `delegate_results` 代答；
+    人类回填走 `submit_human_reply()`（task_complete/task_blocked），并入报告；
+  - `core/meta_agent.py`：`install_with_teach()` 每轮都完整走 `install_skill()` 的校验+审批，
+    意见不等于批准；上限 3 轮；重构失败/超限均不落盘；`Teach_Me` 不改技能名。
+- 未做/未验证：`human_task` 目前主要靠程序化构造（planner 解析是否透传 `type` 未验证），
+  CLI/桥没有专门的“人类回填”子命令；`--json` 的 `RecursionError` 兜底仍在待办。
