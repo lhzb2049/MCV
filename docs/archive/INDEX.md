@@ -12,3 +12,4 @@
 | 2026-12-08 | verify 内容级隔离（WorkBuddy 协作） | 完成 | [2026-12-08-verify-isolation-content.md](2026-12-08-verify-isolation-content.md) |
 | 2026-12-08 | token 性价比优化轮（真实复测） | 完成（部分结论未证实） | [2026-12-08-token-opt-round.md](2026-12-08-token-opt-round.md) |
 | 2026-12-08 | Phase 8：HITL 认知摩擦 / 人类任务派发 / 反向教学 | 完成（CLI 接入待做） | [2026-12-08-phase8-hitl-cognitive.md](2026-12-08-phase8-hitl-cognitive.md) |
+| 2026-12-08 | 整合为 moss-collab skill（复杂协作 / 日常检索） | 完成 | [2026-12-08-moss-collab-skill.md](2026-12-08-moss-collab-skill.md) |
