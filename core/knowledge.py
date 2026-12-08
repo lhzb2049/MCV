@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -92,8 +93,12 @@ class KnowledgeEntry:
 class KnowledgeBase:
     """加载 MisakaNet 经验快照，提供关键词/领域检索与 Markdown 渲染。"""
 
-    def __init__(self, path: str | Path = DEFAULT_PATH) -> None:
+    def __init__(self, path: str | Path = DEFAULT_PATH, *, memory_dir: str | Path | None = None) -> None:
         self.path = Path(path)
+        # 命中埋点目录：默认仓库 memory/；可用 MOSS_MEMORY_DIR 或参数覆盖，
+        # 避免自定义 settings.paths.memory 时埋点写回仓库默认目录。
+        base = Path(memory_dir) if memory_dir else Path(os.getenv("MOSS_MEMORY_DIR") or (ROOT / "memory"))
+        self.hits_path = base / "knowledge_hits.jsonl"
         self.version = 0
         self.synced_at = ""
         self.note = ""
@@ -246,7 +251,7 @@ class KnowledgeBase:
 
     def record_hits(self, keyword: str, entries: list[KnowledgeEntry], *, source: str = "cli") -> int:
         """命中埋点：追加到 memory/knowledge_hits.jsonl（有上限，失败不影响检索）。"""
-        path = ROOT / "memory" / "knowledge_hits.jsonl"
+        path = self.hits_path
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             lines = []

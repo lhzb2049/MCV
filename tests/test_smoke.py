@@ -1132,6 +1132,7 @@ class TestMetaInspection(unittest.TestCase):
 
     def test_orchestrator_emits_inspection_events(self) -> None:
         tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
         settings = _write_settings(tmp)
         store = MemoryStore(tmp / "memory" / "experience.sqlite3")
         for tokens in (1000, 1000, 1000, 9000, 1000):
@@ -1143,7 +1144,7 @@ class TestMetaInspection(unittest.TestCase):
 
         events: list[dict] = []
         orchestrator = Orchestrator(
-            repo_root=ROOT,
+            repo_root=mini,
             settings_path=settings,
             provider="mock",
             verbose=False,
@@ -1539,9 +1540,15 @@ class TestCodeHealth(unittest.TestCase):
         import io
 
         from core import main as cli
+        from core import orchestrator as orchestrator_module
 
+        # 隔离：heal 会写 memory/health_report.md，用 mini repo 当默认仓库
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        (mini / "config").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "config" / "models.json", mini / "config" / "models.json")
         buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
+        with mock.patch.object(orchestrator_module, "REPO_ROOT", mini), contextlib.redirect_stdout(buffer):
             code = cli.main(["--heal", "--quiet"])
         self.assertEqual(code, 0)
         self.assertIn("[heal] ok=True", buffer.getvalue())
@@ -1659,18 +1666,24 @@ class TestMisakaNetKnowledge(unittest.TestCase):
                 self.assertTrue((ROOT / rel).exists(), f"{entry.id}: {rel} 不存在")
 
     def test_skill_returns_structured_items(self) -> None:
+        from core import knowledge as knowledge_module
         from skills.misakanet_lessons import run
 
-        result = run({"keyword": "gbk", "limit": 3})
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.object(knowledge_module, "ROOT", tmp):
+            result = run({"keyword": "gbk", "limit": 3})
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["mode"], "offline_snapshot")
         self.assertTrue(result["items"])
         self.assertIn("status", result["items"][0]["applied"])
 
     def test_skill_handles_bad_limit_and_missing_snapshot(self) -> None:
+        from core import knowledge as knowledge_module
         from skills.misakanet_lessons import run
 
-        result = run({"keyword": "编码", "limit": "not-a-number"})
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.object(knowledge_module, "ROOT", tmp):
+            result = run({"keyword": "编码", "limit": "not-a-number"})
         self.assertTrue(result["ok"], result)
         self.assertLessEqual(result["count"], 5)
 
@@ -1679,10 +1692,30 @@ class TestMisakaNetKnowledge(unittest.TestCase):
         self.assertFalse(failed["ok"])
         self.assertEqual(failed["error"], "knowledge_unavailable")
 
+    def test_hits_path_follows_memory_dir_env(self) -> None:
+        """自定义 memory 目录时，命中埋点不能写回仓库默认 memory/。"""
+        from core.knowledge import KnowledgeBase
+
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"MOSS_MEMORY_DIR": str(tmp)}):
+            kb = KnowledgeBase()
+            self.assertEqual(kb.hits_path, tmp / "knowledge_hits.jsonl")
+            count = kb.record_hits("gbk", kb.search("gbk"))
+        self.assertGreaterEqual(count, 1)
+        self.assertTrue((tmp / "knowledge_hits.jsonl").exists())
+
     def test_knowledge_task_end_to_end_no_false_safety_deadlock(self) -> None:
         """回归：正常表述里的“注入”（如注入环境变量）不应触发安全辩论死锁。"""
-        orchestrator = Orchestrator(provider="mock", verbose=False, auto_hitl="deny")
-        result = orchestrator.run("查询 MisakaNet 经验里的编码教训")
+        tmp = Path(tempfile.mkdtemp())
+        mini = _make_mini_repo(tmp)
+        settings = _mini_settings(mini, tmp)
+        from core import knowledge as knowledge_module
+
+        with mock.patch.object(knowledge_module, "ROOT", tmp):
+            orchestrator = Orchestrator(
+                repo_root=mini, settings_path=settings, provider="mock", verbose=False, auto_hitl="deny"
+            )
+            result = orchestrator.run("查询 MisakaNet 经验里的编码教训")
         self.assertEqual(result.review.get("verdict"), "pass")
         used = [skill for report in result.reports for skill in report.skills_used]
         self.assertIn("misakanet_lessons", used)
@@ -1693,8 +1726,11 @@ class TestMisakaNetKnowledge(unittest.TestCase):
 
         from core import main as cli
 
+        from core import knowledge as knowledge_module
+
+        tmp = Path(tempfile.mkdtemp())
         buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
+        with mock.patch.object(knowledge_module, "ROOT", tmp), contextlib.redirect_stdout(buffer):
             code = cli.main(["--knowledge"])
         self.assertEqual(code, 0)
         self.assertIn("MisakaNet 经验整合", buffer.getvalue())

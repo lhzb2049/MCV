@@ -15,7 +15,7 @@
 | WorkBuddy 连接器市场（组织方式） | [skills/ecosystem_manifest.py](../skills/ecosystem_manifest.py) | 只读盘点本机生态 | 按生态聚合、MCP 入口标记、技能数统计 | 安装/调用连接器（需要凭据与网络） |
 | `skill-creator`（方法） | [skills/skill_scaffold.py](../skills/skill_scaffold.py) | 预览/写入脚手架 | 名称校验、模块+注册表+测试桩一次生成 | 直接发布/安装技能（写入需 HITL） |
 
-五个技能都登记在 [skills/skill_registry.json](../skills/skill_registry.json)，
+本批 5 个技能均已登记在 [skills/skill_registry.json](../skills/skill_registry.json)，
 可通过 `[Load_Skill: <name>]` 按需加载，也可直接调用：
 
 ```bash

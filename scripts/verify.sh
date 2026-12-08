@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 一键只读自检：Python 单元测试 + dsh 插件冒烟。
-# 不写业务文件（测试全部落在系统临时目录），可反复运行。
+# 一键只读自检：Python 单元测试 + dsh 插件冒烟 + 文档漂移 + 隔离自检。
+# 不改写仓库文件（临时数据落在系统临时目录；memory/ 内容哈希前后不变），可反复运行。
 #
 #   bash scripts/verify.sh          # 全量
 #   bash scripts/verify.sh fast     # 只跑 Python 单测
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.." || exit 2
 mode="${1:-all}"
 fail=0
 
-echo "== 1/3 Python 单元测试 =="
+echo "== 1/4 Python 单元测试 =="
 if python -m unittest discover -s tests; then
   :
 else
@@ -22,7 +22,7 @@ if [ "$mode" = "fast" ]; then
 fi
 
 echo
-echo "== 2/3 dsh 插件冒烟（Node） =="
+echo "== 2/4 dsh 插件冒烟（Node） =="
 if node dsh-plugin/test/tool_smoke.mjs; then
   :
 else
@@ -30,8 +30,16 @@ else
 fi
 
 echo
-echo "== 3/3 文档漂移检查 =="
+echo "== 3/4 文档漂移检查 =="
 if python scripts/check_docs.py; then
+  :
+else
+  fail=1
+fi
+
+echo
+echo "== 4/4 隔离自检（memory 内容哈希） =="
+if python scripts/check_isolation.py; then
   :
 else
   fail=1

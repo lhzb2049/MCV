@@ -9,3 +9,4 @@
 | 2026-12-08 | 初始基线 + usage GC + 真实任务压测 | 完成 | [2026-12-08-daily-baseline-and-gc.md](2026-12-08-daily-baseline-and-gc.md) |
 | 2026-12-08 | Agent Teams 混合流程 | 完成 | [2026-12-08-agent-team-hybrid.md](2026-12-08-agent-team-hybrid.md) |
 | 2026-12-08 | WorkBuddy 评审整改（真实模型/副作用/计数） | 完成 | [2026-12-08-workbuddy-review-fixes.md](2026-12-08-workbuddy-review-fixes.md) |
+| 2026-12-08 | verify 内容级隔离（WorkBuddy 协作） | 完成 | [2026-12-08-verify-isolation-content.md](2026-12-08-verify-isolation-content.md) |

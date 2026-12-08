@@ -40,8 +40,8 @@ from core.llm import LLMError  # noqa: E402
 from core.orchestrator import ArbitrationRequired, Orchestrator  # noqa: E402
 
 
-def _delegation_dir(project: Path, settings_arg: str) -> Path:
-    """委派会话目录跟随 settings.paths.memory，避免测试/临时 settings 污染真实 memory。"""
+def _memory_base(project: Path, settings_arg: str) -> Path:
+    """memory 根目录跟随 settings.paths.memory，避免测试/临时 settings 污染真实 memory。"""
     rel = "memory"
     settings_file = Path(settings_arg) if settings_arg else project / "config" / "settings.json"
     try:
@@ -50,7 +50,11 @@ def _delegation_dir(project: Path, settings_arg: str) -> Path:
     except (OSError, json.JSONDecodeError, TypeError):
         pass
     base = Path(rel)
-    return (base if base.is_absolute() else project / base) / "delegation"
+    return base if base.is_absolute() else project / base
+
+
+def _delegation_dir(project: Path, settings_arg: str) -> Path:
+    return _memory_base(project, settings_arg) / "delegation"
 
 
 def emit(event: dict[str, Any]) -> None:
@@ -355,6 +359,8 @@ def main(argv: list[str] | None = None) -> int:
                 event_sink=emit,
             )
             learning = LearningSession(learning_orchestrator)
+            learning.store_dir = _memory_base(project, args.settings) / "learning"
+            learning.latest_path = learning.store_dir / "latest.json"
             brief = learning.brief(learn_keyword, offline=args.offline)
         except LLMError as exc:
             emit({"type": "error", "error": "llm_config", "detail": str(exc)})
