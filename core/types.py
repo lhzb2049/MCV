@@ -34,6 +34,8 @@ class Step:
     instruction: str
     complexity: float = 0.3
     depends_on: list[str] = field(default_factory=list)
+    # Phase 8：agent_task（默认，交给 AI 子 Agent）| human_task（挂起等人类回填）
+    type: str = "agent_task"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,6 +44,7 @@ class Step:
             "instruction": self.instruction,
             "complexity": round(float(self.complexity), 2),
             "depends_on": list(self.depends_on),
+            "type": self.type,
         }
 
 

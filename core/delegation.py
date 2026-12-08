@@ -30,6 +30,26 @@ DELEGATION_RULES = """你是 MOSS-Lite 主脑委派给 dsh 的子 Agent。
 4. 不要伪造文件内容或命令输出；没有验证的信息标注“未验证”。
 """
 
+# Phase 8 任务二：向人类派发任务（Human Task Dispatch）。
+# 步骤 type="human_task" 时，宿主**不得**把它派给 AI 子 Agent——必须停下来问人。
+HUMAN_TASK_TYPE = "human_task"
+AI_TASK_TYPE = "agent_task"
+
+# 人类任务的指派文案模板：必须写清「要你做什么」+「怎么回填」，否则人类也不知道该答什么。
+HUMAN_TASK_TEMPLATE = """【需要你亲自做一件事】{title}
+
+{instruction}
+
+完成后请回填结果（不要让 AI 代答）：
+    task_complete: <结果描述>
+
+例如：task_complete: Docker 已在运行，版本 24.0.7
+如果做不了或不想做，回填 task_blocked: <原因>，MOSS 会如实记录并继续后续步骤。
+"""
+
+# 非交互兜底：宿主无法问人时**不能静默替人拍板**，必须显式标为未完成。
+HUMAN_TASK_SKIP_SENTINEL = "__skipped__"
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -61,18 +81,51 @@ class Delegation:
             decision = self.orch.router.pick(
                 step.complexity, agent="worker", provider=self.orch.provider
             )
-            steps.append(
-                {
-                    **step.to_dict(),
-                    "model": decision.model,
-                    "api_model": decision.api_model,
-                    "pool": decision.pool,
-                    "budget_tokens": remaining,
-                    "system_constraints": DELEGATION_RULES
+            raw_step = step.to_dict()
+            # Phase 8：步骤类型。human_task 不派给 AI，宿主必须停下来问人。
+            step_type = str(raw_step.get("type") or AI_TASK_TYPE)
+            is_human = step_type == HUMAN_TASK_TYPE
+            entry: dict[str, Any] = {
+                **raw_step,
+                "type": step_type,
+                "model": decision.model,
+                "api_model": decision.api_model,
+                "pool": decision.pool,
+                "budget_tokens": remaining,
+            }
+            if is_human:
+                # 人类步骤不消耗 token、不需要模型，但仍要写清指派要求与回填协议
+                entry.update(
+                    {
+                        "model": None,
+                        "api_model": None,
+                        "pool": None,
+                        "budget_tokens": 0,
+                        "assign_to": "human",
+                        "dispatch_prompt": HUMAN_TASK_TEMPLATE.format(
+                            title=raw_step.get("title") or raw_step.get("id"),
+                            instruction=raw_step.get("instruction") or "",
+                        ),
+                        "reply_protocol": {
+                            "done": "task_complete: <结果描述>",
+                            "blocked": "task_blocked: <原因>",
+                        },
+                        "system_constraints": (
+                            "本步骤 type=human_task：**不要派给 AI 子 Agent**。"
+                            "把 dispatch_prompt 原样展示给人类，等人类回填 "
+                            "task_complete / task_blocked 后再继续。"
+                            "人类未回填时不得自行编造结果。"
+                        ),
+                    }
+                )
+            else:
+                entry["assign_to"] = "agent"
+                entry["system_constraints"] = (
+                    DELEGATION_RULES
                     + f"\n可用技能（MOSS 侧）：{', '.join(self.orch.registry.names())}\n"
-                    + f"HITL 规则：{', '.join(rule['id'] for rule in hitl_rules)}",
-                }
-            )
+                    + f"HITL 规则：{', '.join(rule['id'] for rule in hitl_rules)}"
+                )
+            steps.append(entry)
         ttl_hours = 24.0
         try:
             ttl_hours = float((self.orch.settings.get("delegation") or {}).get("ttl_hours", 24))
@@ -103,6 +156,114 @@ class Delegation:
         }
         self._save(payload)
         return payload
+
+    # ------------------------------------------------------------------ 人类回填
+    @staticmethod
+    def parse_human_reply(text: str) -> dict[str, Any]:
+        """解析人类回填的 `task_complete:` / `task_blocked:`。
+
+        返回 {"kind": "completed"|"blocked"|"invalid", "content": str, "error": str}。
+        不接受其他格式——避免把 AI 的自由文本当成人类答复。
+        """
+
+        raw = (text or "").strip()
+        lowered = raw.lower()
+        for prefix, kind in (("task_complete:", "completed"), ("task_blocked:", "blocked")):
+            if lowered.startswith(prefix):
+                content = raw[len(prefix) :].strip()
+                if not content:
+                    return {"kind": "invalid", "content": "", "error": f"{prefix} 后面不能为空"}
+                if content == HUMAN_TASK_SKIP_SENTINEL:
+                    return {
+                        "kind": "invalid",
+                        "content": "",
+                        "error": "宿主无法询问人类（skipped）；不得替人类拍板，请让人类亲自回填",
+                    }
+                return {"kind": kind, "content": content[:2000], "error": ""}
+        return {
+            "kind": "invalid",
+            "content": "",
+            "error": "必须以 task_complete: 或 task_blocked: 开头",
+        }
+
+    def human_tasks(self, session_id: str) -> list[dict[str, Any]]:
+        """列出计划里等待人类完成的步骤（宿主据此决定是否挂起）。"""
+
+        payload = self._load(session_id)
+        if payload is None:
+            raise FileNotFoundError(f"委派会话不存在：{session_id}")
+        done = {
+            str(item.get("step_id") or item.get("id"))
+            for item in (payload.get("human_replies") or [])
+            if isinstance(item, dict)
+        }
+        return [
+            {
+                "id": str(step.get("id")),
+                "title": str(step.get("title") or ""),
+                "dispatch_prompt": str(step.get("dispatch_prompt") or ""),
+                "reply_protocol": step.get("reply_protocol") or {},
+                "answered": str(step.get("id")) in done,
+            }
+            for step in (payload.get("steps") or [])
+            if str(step.get("type") or AI_TASK_TYPE) == HUMAN_TASK_TYPE
+        ]
+
+    def submit_human_reply(self, session_id: str, step_id: str, reply: str) -> dict[str, Any]:
+        """记录人类对某个 human_task 的回填，并生成对应的 WorkerReport。
+
+        人类步骤的结论只来自这段回填文本——不调用模型、不允许子 Agent 代答。
+        """
+
+        payload = self._load(session_id)
+        if payload is None:
+            raise FileNotFoundError(f"委派会话不存在：{session_id}")
+        steps = payload.get("steps") or []
+        target = next((s for s in steps if str(s.get("id")) == str(step_id)), None)
+        if target is None:
+            raise ValueError(f"计划里没有步骤 {step_id}")
+        if str(target.get("type") or AI_TASK_TYPE) != HUMAN_TASK_TYPE:
+            raise ValueError(f"步骤 {step_id} 不是 human_task，不能用人类回填通道")
+
+        parsed = self.parse_human_reply(reply)
+        if parsed["kind"] == "invalid":
+            raise ValueError(f"人类回填无效：{parsed['error']}")
+
+        from core.types import WorkerReport
+
+        report = WorkerReport(
+            step_id=str(step_id),
+            status="ok" if parsed["kind"] == "completed" else "failed",
+            summary=parsed["content"],
+            data={"human_task": True, "reply_kind": parsed["kind"]},
+            skills_used=[],
+            error="" if parsed["kind"] == "completed" else f"人类标记无法完成：{parsed['content']}",
+        )
+        replies = [item for item in (payload.get("human_replies") or []) if isinstance(item, dict)]
+        replies = [item for item in replies if str(item.get("step_id")) != str(step_id)]
+        replies.append(
+            {
+                "step_id": str(step_id),
+                "kind": parsed["kind"],
+                "content": parsed["content"],
+                "at": _now(),
+                "report": report.to_dict(),
+            }
+        )
+        payload["human_replies"] = replies
+        payload["updated_at"] = _now()
+        events = list(payload.get("events") or [])
+        events.append(
+            {
+                "type": "human_task_reply",
+                "at": _now(),
+                "step_id": str(step_id),
+                "kind": parsed["kind"],
+            }
+        )
+        payload["events"] = events
+        self._save(payload)
+        return {"ok": True, "step_id": str(step_id), "kind": parsed["kind"], "report": report.to_dict()}
 
     # ------------------------------------------------------------------ 回收
     # A2A TaskState 对齐（含本地超时态 expired）
@@ -139,16 +300,47 @@ class Delegation:
                 instruction=str(item.get("instruction") or ""),
                 complexity=float(item.get("complexity") or 0.3),
                 depends_on=list(item.get("depends_on") or []),
+                type=str(item.get("type") or AI_TASK_TYPE),
             )
             for item in payload.get("steps") or []
         ]
         plan = Plan(goal=str(payload.get("goal") or payload.get("task")), steps=steps)
         by_id = {step.id: step for step in steps}
+        human_step_ids = {
+            str(item.get("id"))
+            for item in (payload.get("steps") or [])
+            if str(item.get("type") or AI_TASK_TYPE) == HUMAN_TASK_TYPE
+        }
         reports: list[WorkerReport] = []
         for raw in reports_input:
             if not isinstance(raw, dict):
                 continue
             step = by_id.get(str(raw.get("id") or raw.get("step_id") or ""))
+            if step is None:
+                continue
+            # Phase 8：human_task 步骤只能由 submit_human_reply 回填。
+            # 走 delegate_results（AI 子 Agent 通道）交报告等于让 AI 替人类作答，直接拒绝。
+            if step.id in human_step_ids:
+                raise ValueError(
+                    f"步骤 {step.id} 是 human_task，不能由子 Agent 交报告；"
+                    "请让人类用 submit_human_reply 回填 task_complete: / task_blocked:"
+                )
+            reports.append(
+                WorkerReport(
+                    step_id=step.id,
+                    status=str(raw.get("status") or "ok"),
+                    summary=str(raw.get("summary") or "")[:2000],
+                    data=raw.get("data") if isinstance(raw.get("data"), dict) else {},
+                    skills_used=[str(s) for s in (raw.get("skills_used") or [])],
+                    error=str(raw.get("error") or ""),
+                )
+            )
+        # 并入人类已回填的报告（人类步骤的结论只来自 submit_human_reply）
+        for item in payload.get("human_replies") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("report"), dict):
+                continue
+            raw = item["report"]
+            step = by_id.get(str(raw.get("step_id") or ""))
             if step is None:
                 continue
             reports.append(
