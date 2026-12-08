@@ -6,7 +6,9 @@
 ## 一、判定流程
 
 1. Executor 在真正执行技能前，把操作拼成 `技能名.动作`（例如 `file_ops.delete`）。
-2. `HITLInterceptor.match()` 用 `fnmatch` 逐一比对下面 `rules[].operations`。
+2. `HITLInterceptor.match()` 用 `fnmatch` 逐一比对下面 `rules[].operations`；
+   之后还会在**非路径类**参数值里做子串匹配（覆盖“通用技能 + action 参数”的绕过路径），
+   路径类键（`path/file/source/cwd/dir` 等）不参与——否则“审查 send_email.py”会把文件名当成“发邮件”。
 3. 未命中 → 直接放行（`source=policy`）。
 4. 命中 → 终端 `input()` 等待 `y/N`：
    - 输入 `y` / `yes` / `是` / `确认` / `Approve` → 批准；

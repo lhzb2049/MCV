@@ -758,9 +758,22 @@ class Orchestrator:
         r"(未授权|非法)(访问|执行|提权)",
     )
 
+    NEGATION_TAIL = re.compile(r"(?:不|未|无|没|没有)$")
+    DENIAL_PHRASES = ("不构成", "未发现", "不存在", "并未", "没有发现", "不涉及")
+
     def _is_safety(self, task: str, positions: dict[str, str]) -> bool:
         text = f"{task} {positions.get('worker', '')} {positions.get('critic', '')}"
-        return any(re.search(pattern, text, re.IGNORECASE) for pattern in self.SAFETY_PATTERNS)
+        for pattern in self.SAFETY_PATTERNS:
+            for match in re.finditer(pattern, text, re.IGNORECASE):
+                prefix = text[max(0, match.start() - 4) : match.start()].rstrip()
+                if self.NEGATION_TAIL.search(prefix):
+                    # “不构成 / 并未发现 / 没有…” 是对漏洞的否认，不是安全分歧；
+                    # “不排除构成…” 这类前缀不以否定词结尾，仍会升级，避免削弱拦截。
+                    continue
+                if any(phrase in match.group(0) for phrase in self.DENIAL_PHRASES):
+                    continue
+                return True
+        return False
 
     def _debate(
         self,
@@ -863,7 +876,7 @@ class Orchestrator:
                 self._say(f"[辩论] 第 {round_no} 轮无新论据，提前收敛（非安全分歧）")
                 return review, positions
 
-        if self._is_safety(task, positions):
+        if self._is_safety(task, positions) and any(report.status == "ok" for report in reports):
             raise ArbitrationRequired(Arbitration(task=task, round_count=max_rounds, positions=positions))
         return review, positions
 

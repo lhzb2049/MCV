@@ -8,7 +8,10 @@
 返回结构：
     {"ok": True, "path": ..., "lines": N, "bytes": ..., "functions": K,
      "mode": "read|scan|all", "findings": [{line, rule, severity, message, snippet}],
-     "stats": {...}, "excerpt": "前 60 行"}
+     "stats": {...}, "excerpt": "start..end 区间（默认前 60 行）", "range": {...}, "hint": "..."}
+
+分页：默认只回前 60 行（省 token，但足够扫一眼）；要审查深处实现时传
+`start`/`end`（1 基、含端点）按区间读取，单次上限 400 行。
 """
 
 from __future__ import annotations
@@ -98,6 +101,33 @@ def _count_functions(text: str, suffix: str) -> int:
     return len(re.findall(r"\bfunction\s+\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?\(|\b\w+\s*\([^)]*\)\s*\{", text))
 
 
+def _excerpt_range(params: dict, total: int, *, span: int = 60, cap: int = 400) -> tuple[int, int, bool]:
+    """解析 start/end（1 基、含端点），返回 (start, end, capped)。
+
+    默认只回前 60 行；显式区间最多 400 行，避免一次把大文件塞进上下文。
+    """
+    def _int(value, default: int) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    start = _int(params.get("start"), 1)
+    if start < 1:
+        start = 1
+    end = _int(params.get("end"), 0)
+    if end <= 0:
+        end = start + span - 1
+    end = min(end, total)
+    if start > total:
+        start = max(1, total - span + 1)
+        end = total
+    capped = end - start + 1 > cap
+    if capped:
+        end = start + cap - 1
+    return start, max(start, end), capped
+
+
 def run(params: dict | None = None) -> dict:
     params = params or {}
     mode = str(params.get("mode") or "all").lower()
@@ -151,6 +181,14 @@ def run(params: dict | None = None) -> dict:
         "by_rule": dict(by_rule),
     }
 
+    start, end, range_capped = _excerpt_range(params, len(lines))
+    excerpt = "\n".join(f"{i:>4}| {line}" for i, line in enumerate(lines[start - 1 : end], start))
+    hint = ""
+    if start > 1 or end < len(lines):
+        hint = (
+            f"excerpt 只含第 {start}-{end} 行（共 {len(lines)} 行）；"
+            f"需要更多请传 start/end 分页，单次最多 400 行"
+        )
     return {
         "ok": True,
         "skill": "code_review",
@@ -162,6 +200,8 @@ def run(params: dict | None = None) -> dict:
         "findings": findings,
         "stats": stats,
         "findings_truncated": findings_truncated,
-        "excerpt": "\n".join(f"{i:>4}| {line}" for i, line in enumerate(lines[:60], 1)),
+        "excerpt": excerpt,
+        "range": {"start": start, "end": end, "total": len(lines), "capped": range_capped},
+        "hint": hint,
         "read_only": True,
     }

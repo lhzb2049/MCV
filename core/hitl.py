@@ -118,9 +118,28 @@ class HITLInterceptor:
         return rules
 
     # ------------------------------------------------------------------ 匹配
+    # 参数子串匹配只用于识别“通用技能 + action 参数”的绕过（如 file_ops + action=delete）；
+    # 路径类参数里的文件名（skills/send_email.py）不是动作，不能拿来做规则匹配，
+    # 否则“审查 send_email.py”会被误判成“对外发邮件”。
+    PATH_LIKE_KEYS = frozenset(
+        {"path", "file", "filepath", "filename", "source", "cwd", "dir", "directory", "relative", "rel"}
+    )
+
+    def _param_text(self, params: dict[str, Any] | None) -> str:
+        def walk(value: Any, key: str) -> str:
+            if isinstance(value, dict):
+                return " ".join(walk(item, str(k)) for k, item in value.items())
+            if isinstance(value, (list, tuple)):
+                return " ".join(walk(item, key) for item in value)
+            if key.lower() in self.PATH_LIKE_KEYS:
+                return ""
+            return json.dumps(value, ensure_ascii=False)
+
+        return walk(params or {}, "").lower()
+
     def match(self, operation: str, params: dict[str, Any] | None = None) -> HitlRule | None:
         probe = (operation or "").strip().lower()
-        param_text = json.dumps(params or {}, ensure_ascii=False).lower()
+        param_text = self._param_text(params)
         for rule in self.rules:
             for pattern in rule.operations:
                 pat = pattern.lower()

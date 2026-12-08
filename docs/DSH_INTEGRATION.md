@@ -163,7 +163,8 @@ Worker 与 Critic 最多互驳 3 轮（trace 里 `[辩论 n/3]`）。若涉及�
  "positions": {"worker": "…", "critic": "…"}, "question": "…请人类裁决"}
 ```
 
-CLI 退出码 `7`。非安全分歧不会强制挂起。
+CLI 退出码 `7`。非安全分歧不会强制挂起。两种不升级的情况：论据是在**否认**漏洞
+（“不构成/未发现/不存在…”）；或所有步骤都被 HITL 拦下（没有可争的已执行结论）。
 
 ### 3.9 主动学习（GitHub 寻源 → 简报 → 吸收）
 
@@ -270,6 +271,9 @@ moss_handoff(clear=true)             # 清空
 人工内容优先：自动写入只在文件缺失或为空时发生，之后反复运行也不会覆盖人写的内容；
 人工要改就整份覆盖（`moss_handoff(content=...)` 或 `--handoff-write`）。4KB 是硬上限，超限报错而不是静默截断。
 
+使用埋点保留策略：`python -m core.main --usage-gc`（默认保留最近 2000 条 ∪ 最近 30 天；
+`--usage-keep/--usage-days` 覆盖单次，`config/settings.json` 的 `usage` 段改默认值）。
+
 
 ```text
 GET /moss-ledger    → 台账 JSON（items 含 status / next_action / resume_with）
@@ -286,9 +290,7 @@ GET /moss-handoff   → 交接 JSON（meta + body）
 
 有 `calls` → 写入经验库 metadata，下次同任务命中 bypass 直接复放；缺 `calls` 只存经验不盲放。
 
-`resume_with` 给“复制参数”路径用；真正的续跑是写接口：
-
-```text
+`resume_with` 给“复制参数”路径用；真正的续跑是写接口：```text
 POST /moss-resume
 {"session_id":"dlg-YYYYMMDD-HHMMSS-xxxxxx","reports":[{"id":"S1","status":"ok","summary":"..."}]}
 → {"ok":true,"delegation":{"status":"completed","attempts":2,"experience_id":7,...}}

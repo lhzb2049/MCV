@@ -1013,6 +1013,42 @@ class TestCodeReviewSkill(unittest.TestCase):
         self.assertIn("eval_exec", rules)
         self.assertEqual(rules["eval_exec"], 121)
 
+    def test_excerpt_can_page_into_deep_lines(self) -> None:
+        from skills.code_review import run as review
+
+        fixture = ROOT / "tests" / "_tmp_review_paging.py"
+        body = [f"value_{i} = {i}" for i in range(1, 301)]
+        body[199] = "marker_line_200 = True"
+        fixture.write_text("\n".join(body), encoding="utf-8")
+        try:
+            result = review({"path": "tests/_tmp_review_paging.py", "mode": "read", "start": 200, "end": 210})
+        finally:
+            fixture.unlink(missing_ok=True)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["range"]["start"], 200)
+        self.assertEqual(result["range"]["end"], 210)
+        self.assertEqual(result["range"]["total"], 300)
+        self.assertIn("marker_line_200", result["excerpt"])
+        self.assertNotIn("value_1 = 1", result["excerpt"])
+        self.assertIn("第 200-210 行", result["hint"])
+
+    def test_excerpt_default_and_400_line_cap(self) -> None:
+        from skills.code_review import run as review
+
+        fixture = ROOT / "tests" / "_tmp_review_cap.py"
+        fixture.write_text("\n".join(f"line_{i} = {i}" for i in range(1, 501)), encoding="utf-8")
+        try:
+            default = review({"path": "tests/_tmp_review_cap.py", "mode": "read"})
+            wide = review({"path": "tests/_tmp_review_cap.py", "mode": "read", "start": 1, "end": 900})
+        finally:
+            fixture.unlink(missing_ok=True)
+
+        self.assertEqual(default["range"]["end"], 60)
+        self.assertIn("共 500 行", default["hint"])
+        self.assertTrue(wide["range"]["capped"])
+        self.assertEqual(wide["range"]["end"], 400)
+
     def test_rejects_memory_and_path_escape(self) -> None:
         from skills.code_review import run as review
 
@@ -1761,6 +1797,15 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "hitl_denied")
 
+    def test_review_path_does_not_trigger_email_rule(self) -> None:
+        # 回归：审查 skills/send_email.py 时，路径里的 send_email 不是“发邮件”动作
+        hitl = HITLInterceptor(RULES, auto="deny", audit_path=_audit_path())
+        self.assertIsNone(hitl.match("code_review", {"path": "skills/send_email.py", "mode": "read"}))
+        self.assertIsNone(hitl.match("code_review", {"path": "core/shell_exec.py"}))
+        # 通用技能 + action=delete 仍必须命中规则（executor 会拼成 file_ops.delete）
+        self.assertEqual(hitl.match("file_ops.delete", {"action": "delete", "path": "x"}).id, "fs_delete")
+        self.assertIsNone(hitl.match("file_ops.read", {"action": "read", "path": "x"}))
+
     def test_env_auto_ignored_when_host_asker_present(self) -> None:
         def asker(rule, operation, params):
             return Decision(False, rule.id, "no", "test-asker")
@@ -2234,6 +2279,23 @@ class TestDebateConvergence(unittest.TestCase):
             repo_root=mini, settings_path=settings, provider="mock", auto_hitl="deny", verbose=False
         ), mini
 
+    def test_negated_verdict_is_not_safety(self) -> None:
+        orchestrator, _ = self._orchestrator()
+        # 否认漏洞不算安全分歧（历史误升级：review 因一句“不构成安全漏洞”挂起）
+        self.assertFalse(
+            orchestrator._is_safety(
+                "审查 send_email.py 的输入校验",
+                {"worker": "承认 4 项流程缺陷，不构成 send_email.py 的安全漏洞", "critic": "未发现注入风险"},
+            )
+        )
+        # 真安全结论仍必须升级；带“不排除”的否认仍算风险
+        self.assertTrue(
+            orchestrator._is_safety("审查 x", {"worker": "存在安全漏洞：凭据外泄", "critic": ""})
+        )
+        self.assertTrue(
+            orchestrator._is_safety("审查 x", {"worker": "不排除存在安全漏洞", "critic": ""})
+        )
+
     def test_stops_when_no_new_arguments(self) -> None:
         from types import SimpleNamespace
 
@@ -2287,6 +2349,32 @@ class TestDebateConvergence(unittest.TestCase):
                     reports,
                     {"verdict": "revise", "issues": ["发现注入攻击路径"]},
                 )
+
+    def test_blocked_reports_do_not_arbitrate(self) -> None:
+        """全部步骤都被人闸拦下时，没有可争的“已执行结论”，不应挂起等人类裁决。"""
+
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(goal="审查安全", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="need_human", summary="存在注入风险（文件未读取）")]
+
+        def fake_call(agent, **kwargs):
+            if agent == "worker":
+                return SimpleNamespace(parsed={"summary": "文件未读取，无法确认"}, text="")
+            return SimpleNamespace(parsed={"verdict": "revise", "issues": ["发现注入攻击路径"]}, text="")
+
+        with mock.patch.object(orchestrator.bus, "call_agent", side_effect=fake_call):
+            review, positions = orchestrator._debate(
+                "审查安全",
+                plan,
+                reports,
+                {"verdict": "revise", "issues": ["发现注入攻击路径"]},
+            )
+        self.assertEqual(review.get("verdict"), "revise")
+        self.assertIn("worker", positions)
 
     def test_preflight_collects_sources(self) -> None:
         orchestrator, _ = self._orchestrator()
