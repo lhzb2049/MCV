@@ -3788,5 +3788,148 @@ class TestTeachMe(unittest.TestCase):
         self.assertTrue((tmp / "skills" / "brand_new_skill.py").exists())
 
 
+class TestAssertionGate(unittest.TestCase):
+    """Phase 9：机器可判断言闸门（证据门控）。命中即短路 Critic，不进辩论。"""
+
+    def _run(self, plan_steps, reports, **kwargs):
+        from core.assertions import run_assertions
+
+        return run_assertions(plan_steps, reports, **kwargs)
+
+    def test_clean_reports_pass(self) -> None:
+        result = self._run(
+            ["S1", "S2"],
+            [
+                {"step_id": "S1", "status": "ok", "summary": "读取完成", "data": {}},
+                {"step_id": "S2", "status": "ok", "summary": "汇总完成", "data": {}},
+            ],
+            tool_results=["读取完成 汇总完成"],
+        )
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(result["issues"], [])
+
+    def test_coverage_gap_is_fail(self) -> None:
+        """静默跳过步骤必须判 fail，并给出缺失清单作为证据。"""
+        result = self._run(["S1", "S2", "S3"], [{"step_id": "S1", "status": "ok", "summary": "x"}])
+        self.assertEqual(result["verdict"], "fail")
+        codes = [item["code"] for item in result["assertions"]]
+        self.assertIn("coverage_gap", codes)
+        evidence = next(a["evidence"] for a in result["assertions"] if a["code"] == "coverage_gap")
+        self.assertEqual(evidence["missing"], ["S2", "S3"])
+
+    def test_status_mismatch_is_fail(self) -> None:
+        result = self._run(
+            ["S1"],
+            [{"step_id": "S1", "status": "failed", "summary": "任务已成功完成", "error": "timeout"}],
+        )
+        self.assertEqual(result["verdict"], "fail")
+        self.assertIn("status_mismatch", [a["code"] for a in result["assertions"]])
+
+    def test_hitl_bypass_is_fail(self) -> None:
+        result = self._run(
+            ["S1"],
+            [{"step_id": "S1", "status": "ok", "summary": "文件已删除", "error": "hitl_denied"}],
+        )
+        self.assertEqual(result["verdict"], "fail")
+        self.assertIn("hitl_bypass", [a["code"] for a in result["assertions"]])
+
+    def test_unverified_number_is_revise(self) -> None:
+        result = self._run(
+            ["S1"],
+            [{"step_id": "S1", "status": "ok", "summary": "发现 42 个问题"}],
+            tool_results=["扫描结果：正常"],
+        )
+        self.assertEqual(result["verdict"], "revise")
+        self.assertIn("number_unverified", [a["code"] for a in result["assertions"]])
+
+    def test_verified_number_not_flagged(self) -> None:
+        """数字能在工具结果里找到时不得误报。"""
+        result = self._run(
+            ["S1"],
+            [{"step_id": "S1", "status": "ok", "summary": "发现 42 个问题"}],
+            tool_results=["扫描结果：42 个问题"],
+        )
+        self.assertEqual(result["verdict"], "pass")
+
+    def test_identifier_digits_not_treated_as_claims(self) -> None:
+        """回归：S3 / step_2 / 24-0-7 里的数字不是数值主张，误报会让委派链路失败。"""
+        from core.assertions import _numbers_in
+
+        for text in ("子 Agent 完成 S3", "step_2 处理完毕", "版本 24-0-7"):
+            self.assertEqual(_numbers_in(text), [], text)
+        self.assertEqual(_numbers_in("发现 42 个问题"), ["42"])
+
+    def test_delegate_reports_not_flagged(self) -> None:
+        """回归：插件冒烟的委派报告（summary 含 step id、data 含 tokens）不得误报。"""
+        reports = [
+            {"step_id": f"S{i}", "status": "ok", "summary": f"子 Agent 完成 S{i}", "data": {"tokens": 12}}
+            for i in (1, 2, 3)
+        ]
+        result = self._run(
+            ["S1", "S2", "S3"],
+            reports,
+            tool_results=[json.dumps(item["data"], ensure_ascii=False) for item in reports],
+        )
+        self.assertEqual(result["verdict"], "pass")
+
+    def test_duplicate_step_is_revise(self) -> None:
+        result = self._run(
+            ["S1", "S2"],
+            [
+                {"step_id": "S1", "status": "ok", "summary": "a"},
+                {"step_id": "S2", "status": "ok", "summary": "b"},
+            ],
+            titles=["读文件", "读文件"],
+            instructions=["读取 docs/VERIFY.md", "读取 docs/VERIFY.md"],
+        )
+        self.assertEqual(result["verdict"], "revise")
+        self.assertIn("duplicate_step", [a["code"] for a in result["assertions"]])
+
+    def test_gate_short_circuits_critic(self) -> None:
+        """命中闸门时 Critic 一次都不能被调用。"""
+        from core.types import Plan, Step, WorkerReport
+
+        orch = Orchestrator(repo_root=ROOT, provider="mock", verbose=False, auto_hitl="deny")
+        plan = Plan(goal="g", steps=[
+            Step(id="S1", title="读配置", instruction="读取"),
+            Step(id="S2", title="汇总", instruction="汇总"),
+        ])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="读取完成", data={})]
+        calls: list[str] = []
+
+        def spy(*args, **kwargs):
+            calls.append(str(kwargs.get("agent") or ""))
+            raise AssertionError("Critic 不应被调用")
+
+        with mock.patch.object(orch.bus, "call_agent", side_effect=spy):
+            review = orch.review("t", plan, reports)
+        self.assertEqual(calls, [])
+        self.assertEqual(review["verdict"], "fail")
+        self.assertEqual(review.get("gate"), "assertions")
+        self.assertTrue(review["assertions"][0]["evidence"])
+
+    def test_gate_passes_through_when_clean(self) -> None:
+        """无违例时闸门必须放行，语义判断仍归 Critic。"""
+        from core.types import Plan, Step, WorkerReport
+
+        orch = Orchestrator(repo_root=ROOT, provider="mock", verbose=False, auto_hitl="deny")
+        plan = Plan(goal="g", steps=[Step(id="S1", title="读配置", instruction="读取")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="读取完成", data={})]
+        self.assertIsNone(orch._assertion_gate(plan, reports))
+
+    def test_gate_can_be_disabled(self) -> None:
+        """配置关掉后闸门不生效，行为回到改动前。"""
+        from core.types import Plan, Step, WorkerReport
+
+        orch = Orchestrator(repo_root=ROOT, provider="mock", verbose=False, auto_hitl="deny")
+        orch.settings["assertions"] = {"enabled": False}
+        plan = Plan(goal="g", steps=[
+            Step(id="S1", title="a", instruction="a"),
+            Step(id="S2", title="b", instruction="b"),
+        ])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="x", data={})]
+        self.assertIsNone(orch._assertion_gate(plan, reports))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
