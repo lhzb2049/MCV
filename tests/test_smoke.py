@@ -4019,6 +4019,25 @@ class TestPtcBridge(unittest.TestCase):
         for dangerous in ("file_ops", "send_email", "doc_sync", "skill_scaffold"):
             self.assertNotIn(dangerous, READONLY_SKILLS)
 
+    def test_import_form_supported(self) -> None:
+        """回归：模型天然写 `from tools import xxx`（agentd 也是这个约定），
+        只支持属性访问会让大半生成代码直接 ModuleNotFoundError。"""
+        bridge = self._bridge()
+        result = bridge.run(
+            'from tools import disk_audit\nr = disk_audit(path=".")\n'
+            'print("共", len(r["data"]["items"]), "项")'
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["call_count"], 1)
+        self.assertEqual(result["stdout"], "共 200 项")
+
+    def test_import_of_non_allowlisted_skill_rejected(self) -> None:
+        """白名单外技能用 import 形式也必须被拦，且未执行。"""
+        bridge = self._bridge()
+        result = bridge.run('from tools import file_ops\nfile_ops(action="delete")')
+        self.assertFalse(result["ok"])
+        self.assertEqual(bridge.calls, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

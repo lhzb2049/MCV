@@ -44,11 +44,10 @@ MAX_CALLS = 50
 
 #: 子进程侧注入的 runner 模板。tools 是代理对象，调用走管道。
 _RUNNER = '''
-import json, sys
+import json, sys, types
 
 _in = sys.stdin
 _out = sys.stdout
-_real_print = print
 
 
 def _emit(obj):
@@ -74,6 +73,14 @@ class _Tools:
 
 
 tools = _Tools()
+
+# 模型天然会写 `from tools import disk_audit`（agentd 也是这个约定），
+# 只支持属性访问会让大半生成代码直接 ModuleNotFoundError。这里注册一个
+# 假模块，让 import 形式与 tools.xxx() 形式都可用。
+_module = types.ModuleType("tools")
+for _name in __ALLOWLIST__:
+    setattr(_module, _name, getattr(tools, _name))
+sys.modules["tools"] = _module
 
 
 def print(*args, **kwargs):
@@ -116,7 +123,9 @@ class PtcBridge:
         """
 
         self.calls = []
-        runner = _RUNNER.replace("__CODE__", json.dumps(code, ensure_ascii=False))
+        runner = _RUNNER.replace(
+            "__ALLOWLIST__", json.dumps(sorted(self.allowlist), ensure_ascii=False)
+        ).replace("__CODE__", json.dumps(code, ensure_ascii=False))
         env = dict(os.environ)
         # MisakaNet 教训：两端钉死 UTF-8，否则中文输出会假阴性
         env["PYTHONIOENCODING"] = "utf-8"
