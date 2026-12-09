@@ -210,7 +210,7 @@ MOSS-Lite/
 │   ├── models.json           # 模型池（fast/balanced/deep）+ 真实 api_model
 │   └── settings.json         # provider / critic / HITL / 记忆 / Meta-Agent 开关
 ├── scripts/verify.sh         # 一键自检（单测 + 插件冒烟）
-├── tests/test_smoke.py       # 235 个主测试
+├── tests/test_smoke.py       # 243 个主测试
 ├── tests/test_negative.py    # 9 条负样本验收
 ├── requirements.txt          # 运行时零依赖（可选扩展见文件注释）
 └── README.md
@@ -665,7 +665,7 @@ python -m core.main --provider openai "获取本地系统信息并生成一句�
 python -m unittest discover -s tests -v
 ```
 
-**244 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
+**252 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
 
 - 技能检索 / 两级渲染 / 未知技能纠正；
 - 按需加载闭环（首轮无详情、次轮有详情）；

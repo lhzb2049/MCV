@@ -3931,5 +3931,94 @@ class TestAssertionGate(unittest.TestCase):
         self.assertIsNone(orch._assertion_gate(plan, reports))
 
 
+class TestPtcBridge(unittest.TestCase):
+    """Phase 9 PTC 试点：只读技能的程序化调用桥（中间结果不进模型上下文）。"""
+
+    def _bridge(self, execute=None, **kwargs):
+        from core.ptc import PtcBridge
+
+        def default(call):
+            return {"ok": True, "skill": call["skill"], "data": {"items": list(range(200))}}
+
+        return PtcBridge(execute or default, **kwargs)
+
+    def test_tool_call_works_and_stdout_only(self) -> None:
+        """代码能调 tools，且只有 print 的内容回传（中间结果不进上下文）。"""
+        bridge = self._bridge()
+        result = bridge.run(
+            'rows = tools.disk_audit(path=".")\nprint("共", len(rows["data"]["items"]), "项")'
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["stdout"], "共 200 项")
+        self.assertEqual(result["call_count"], 1)
+        # 原始工具结果远大于回传内容 —— 这是 PTC 省 token 的核心
+        self.assertLess(len(result["stdout"]), 50)
+
+    def test_write_skill_rejected(self) -> None:
+        """写技能不在白名单，必须被拒且未执行（否则等于绕过逐次 HITL）。"""
+        bridge = self._bridge()
+        result = bridge.run('tools.file_ops(action="delete", path="/etc/passwd")')
+        self.assertFalse(result["ok"])
+        self.assertEqual(bridge.calls, [])
+        self.assertIn("白名单", result["stderr"])
+
+    def test_loop_aggregates_in_one_round(self) -> None:
+        """循环里调 3 次工具只产生 1 次模型往返（传统 JSON 协议要 3 轮）。"""
+        bridge = self._bridge()
+        result = bridge.run(
+            'hits = []\nfor n in ["a", "b", "c"]:\n'
+            '    hits.append(len(tools.disk_audit(path=n)["data"]["items"]))\n'
+            'print("合计", sum(hits))'
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["call_count"], 3)
+        self.assertEqual(result["stdout"], "合计 600")
+
+    def test_skill_exception_catchable(self) -> None:
+        """技能异常要转成可捕获的 RuntimeError，不能炸掉整个桥。"""
+
+        def boom(call):
+            raise ValueError("磁盘不可读")
+
+        bridge = self._bridge(boom)
+        result = bridge.run(
+            "try:\n    tools.disk_audit()\n"
+            "except RuntimeError as e:\n    print('已捕获:', e)"
+        )
+        self.assertTrue(result["ok"])
+        self.assertIn("已捕获", result["stdout"])
+        self.assertIn("磁盘不可读", result["stdout"])
+
+    def test_timeout_enforced(self) -> None:
+        """长 sleep 必须在 timeout 内被中断（不能把预算烧光）。"""
+        import time as _time
+
+        from core.ptc import PtcError
+
+        started = _time.time()
+        with self.assertRaises(PtcError):
+            self._bridge(timeout=2.0).run('import time\ntime.sleep(30)\nprint("x")')
+        self.assertLess(_time.time() - started, 10)
+
+    def test_call_limit_enforced(self) -> None:
+        """死循环必须被调用上限截断。"""
+        bridge = self._bridge(max_calls=5)
+        result = bridge.run('for i in range(100):\n    tools.system_info()\nprint("d")')
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["call_count"], 5)
+
+    def test_syntax_error_reported(self) -> None:
+        result = self._bridge().run("def broken(:\n  pass")
+        self.assertFalse(result["ok"])
+        self.assertIn("SyntaxError", result["stderr"])
+
+    def test_allowlist_is_readonly_only(self) -> None:
+        """白名单不得包含任何写/外发技能。"""
+        from core.ptc import READONLY_SKILLS
+
+        for dangerous in ("file_ops", "send_email", "doc_sync", "skill_scaffold"):
+            self.assertNotIn(dangerous, READONLY_SKILLS)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
