@@ -43,8 +43,29 @@ RULES = ROOT / "agents" / "HITL_RULES.md"
 MODELS = ROOT / "config" / "models.json"
 
 
+
+
+_TEMP_DIRS: list[Path] = []
+
+
+def _mkdtemp(case: unittest.TestCase | None = None, *, dir: str | Path | None = None) -> Path:
+    """建临时目录并登记清理（BUG-2026-12-10-01：避免 %TEMP% 累积运行沙箱）。"""
+
+    path = Path(tempfile.mkdtemp(prefix="moss-test-", dir=str(dir) if dir else None))
+    if case is None:
+        _TEMP_DIRS.append(path)
+    else:
+        case.addCleanup(shutil.rmtree, path, ignore_errors=True)
+    return path
+
+
+def tearDownModule() -> None:
+    for path in _TEMP_DIRS:
+        shutil.rmtree(path, ignore_errors=True)
+    _TEMP_DIRS.clear()
+
 def _audit_path() -> Path:
-    return Path(tempfile.mkdtemp()) / "hitl_audit.jsonl"
+    return _mkdtemp() / "hitl_audit.jsonl"
 
 
 def _write_settings(tmp: Path) -> Path:
@@ -214,7 +235,7 @@ class TestHitl(unittest.TestCase):
 
 class TestExecutor(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = _mkdtemp(self)
         self.sandbox = self.tmp / "sandbox"
         self.sandbox.mkdir(parents=True, exist_ok=True)
         os.environ["MOSS_SANDBOX"] = str(self.sandbox)
@@ -254,9 +275,21 @@ class TestExecutor(unittest.TestCase):
         self.assertEqual(result["error"], "unknown_skill")
 
 
+class TestMemoryConnections(unittest.TestCase):
+    def test_connections_close_after_use(self) -> None:
+        """回归 BUG-2026-12-10-01：连接不关闭会锁住 sqlite 文件（Windows rmtree 失败）。"""
+        tmp = _mkdtemp(self)
+        db = tmp / "e.sqlite3"
+        store = MemoryStore(db)
+        store.save_experience("t", "s")
+        store.recall("t")
+        db.unlink()  # Windows 上若句柄未关会抛 WinError 32
+        self.assertFalse(db.exists())
+
+
 class TestOrchestrator(unittest.TestCase):
     def test_system_info_task_end_to_end(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator = Orchestrator(
             repo_root=ROOT,
             settings_path=_write_settings(tmp),
@@ -280,7 +313,7 @@ class TestOrchestrator(unittest.TestCase):
         self.assertTrue(store.recall("系统信息"))
 
     def test_high_risk_task_is_blocked(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         sandbox = tmp / "sandbox"
         sandbox.mkdir(parents=True)
         target = sandbox / "demo.txt"
@@ -362,7 +395,7 @@ class TestMessageBusPhase2(unittest.TestCase):
         self.assertIn("[Skill_Missing: sandbox_index]", reply.text)
 
     def test_master_gets_experience_context(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "exp.sqlite3")
         store.save_experience(
             "获取本地系统信息并生成健康摘要",
@@ -380,15 +413,18 @@ class TestMessageBusPhase2(unittest.TestCase):
 
 class TestMemoryStore(unittest.TestCase):
     def test_schema_columns(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "exp.sqlite3")
         store.save_experience("t", "s")
-        with sqlite3.connect(str(store.path)) as conn:
+        conn = sqlite3.connect(str(store.path))
+        try:
             columns = [row[1] for row in conn.execute("PRAGMA table_info(experiences)")]
+        finally:
+            conn.close()
         self.assertEqual(columns, ["id", "task_summary", "successful_sop", "timestamp", "layer"])
 
     def test_save_and_recall_with_chinese_keywords(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "exp.sqlite3")
         exp_id = store.save_experience(
             "统计沙箱里的文件数量",
@@ -403,7 +439,7 @@ class TestMemoryStore(unittest.TestCase):
         self.assertEqual(store.stats()["experiences"], 1)
 
     def test_no_match_returns_empty(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "exp.sqlite3")
         store.save_experience("统计沙箱里的文件", "sandbox_index")
         self.assertEqual(store.recall("量子纠缠与超导"), [])
@@ -479,7 +515,7 @@ class TestMetaAgentApproval(unittest.TestCase):
     """针对 Meta-Agent 审批逻辑的单元测试（deny/approve/人工输入/非法代码）。"""
 
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = _mkdtemp(self)
         self.skills = self.tmp / "skills"
         self.skills.mkdir()
         self.registry_path = self.skills / "skill_registry.json"
@@ -599,7 +635,7 @@ class TestOrchestratorSelfUpgrade(unittest.TestCase):
     """端到端：技能缺失 → Meta-Agent 生成 → HITL 批准 → 注册 → 重试成功。"""
 
     def test_skill_missing_triggers_meta_and_retries(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = tmp / "repo"
         (mini / "skills").mkdir(parents=True)
         (mini / "memory" / "sandbox").mkdir(parents=True)
@@ -699,7 +735,7 @@ class TestBudgetIntegration(unittest.TestCase):
             bus.call_agent(agent="worker", agent_prompt="你是 Worker。", task="系统信息", provider="mock")
 
     def test_orchestrator_aborts_task(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator = Orchestrator(
             repo_root=ROOT,
             settings_path=_write_settings(tmp),
@@ -713,7 +749,7 @@ class TestBudgetIntegration(unittest.TestCase):
 
 class TestMemoryGarbageCollection(unittest.TestCase):
     def test_similar_task_updates_existing_record(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "e.sqlite3", dedupe_threshold=0.85)
         first = store.save_experience("获取本地系统信息并生成健康摘要", "SOP v1")
         second = store.save_experience("获取本地系统信息，并生成健康摘要", "SOP v2")
@@ -725,14 +761,18 @@ class TestMemoryGarbageCollection(unittest.TestCase):
         self.assertGreaterEqual(task_similarity("获取本地系统信息并生成健康摘要", "获取本地系统信息，并生成健康摘要"), 0.85)
 
     def test_gc_merges_duplicates_and_trims(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "e.sqlite3", dedupe_threshold=0.99)
-        with sqlite3.connect(str(store.path)) as conn:
+        conn = sqlite3.connect(str(store.path))
+        try:
             for index in range(3):
                 conn.execute(
                     "INSERT INTO experiences(task_summary, successful_sop, timestamp) VALUES (?, ?, ?)",
                     ("统计沙箱里的文件", f"sop{index}", "2026-01-01T00:00:00+00:00"),
                 )
+            conn.commit()
+        finally:
+            conn.close()
         for name in ("任务甲", "任务乙", "任务丙"):
             store.save_experience(name, "sop")
 
@@ -742,7 +782,7 @@ class TestMemoryGarbageCollection(unittest.TestCase):
         self.assertEqual(stats["after"], 3)
 
     def test_forget_removes_exact_record(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "e.sqlite3")
         first = store.save_experience("任务 A", "sop A")
         store.save_experience("任务 B", "sop B")
@@ -754,7 +794,7 @@ class TestMemoryGarbageCollection(unittest.TestCase):
 
 class TestDshModelConfig(unittest.TestCase):
     def test_profile_patch_wins_over_global(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         (tmp / "cordis.patch.yml").write_text(
             "- id: agent-default-model\n  config:\n    model: global-model\n", encoding="utf-8"
         )
@@ -769,12 +809,12 @@ class TestDshModelConfig(unittest.TestCase):
 
     def test_env_override(self) -> None:
         with mock.patch.dict(os.environ, {"MOSS_DSH_MODEL": "env-model"}, clear=False):
-            config = load_dsh_model_config(home=Path(tempfile.mkdtemp()), profile="")
+            config = load_dsh_model_config(home=_mkdtemp(self), profile="")
         self.assertEqual(config["default_model"], "env-model")
 
     def test_missing_returns_none(self) -> None:
         with mock.patch.dict(os.environ, {"MOSS_DSH_MODEL": ""}, clear=False):
-            self.assertIsNone(load_dsh_model_config(home=Path(tempfile.mkdtemp()), profile=""))
+            self.assertIsNone(load_dsh_model_config(home=_mkdtemp(self), profile=""))
 
 
 class TestRouterDshAlignment(unittest.TestCase):
@@ -815,7 +855,7 @@ class TestHitlAsker(unittest.TestCase):
         self.assertEqual(decision.source, "asker-error")
 
     def test_asker_denial_has_no_side_effect(self) -> None:
-        sandbox = Path(tempfile.mkdtemp())
+        sandbox = _mkdtemp(self)
         target = sandbox / "demo.txt"
         target.write_text("keep", encoding="utf-8")
         os.environ["MOSS_SANDBOX"] = str(sandbox)
@@ -838,7 +878,7 @@ class TestHitlAsker(unittest.TestCase):
 
 class TestOrchestratorDshApproval(unittest.TestCase):
     def test_dsh_asker_approval_allows_delete(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         sandbox = tmp / "sandbox"
         sandbox.mkdir()
         target = sandbox / "demo.txt"
@@ -876,7 +916,7 @@ class TestDshBridge(unittest.TestCase):
         return proc, events
 
     def _settings(self) -> tuple[Path, Path]:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         return tmp, _write_settings(tmp)
 
     def test_streams_events_and_final(self) -> None:
@@ -1073,7 +1113,7 @@ class TestEcosystemRouting(unittest.TestCase):
         self.assertIsNone(router.detect_ecosystem("审查 core/router.py"))
 
     def test_orchestrator_pauses_gui_task(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator = Orchestrator(
             repo_root=ROOT,
             settings_path=_write_settings(tmp),
@@ -1100,7 +1140,7 @@ class TestMetaInspection(unittest.TestCase):
         return MemoryStore(tmp / "e.sqlite3")
 
     def test_token_anomaly_detected(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = self._store(tmp)
         for tokens in (1000, 1000, 1000, 9000, 1000):
             store.record_run_metrics("任务 X", tokens, 1, 0, "ok")
@@ -1109,7 +1149,7 @@ class TestMetaInspection(unittest.TestCase):
         self.assertTrue(any(item["type"] == "token" for item in report["findings"]))
 
     def test_frequent_hitl_denials_detected(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = self._store(tmp)
         store.record_run_metrics("删除任务", 100, 1, 3, "partial")
         audit = tmp / "audit.jsonl"
@@ -1122,7 +1162,7 @@ class TestMetaInspection(unittest.TestCase):
         self.assertTrue(any(item["type"] == "hitl" for item in report["findings"]))
 
     def test_repeated_tasks_detected(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = self._store(tmp)
         for _ in range(3):
             store.record_run_metrics("统计沙箱里的文件", 100, 2, 0, "ok")
@@ -1131,7 +1171,7 @@ class TestMetaInspection(unittest.TestCase):
         self.assertTrue(any(item["type"] == "reuse" for item in report["findings"]))
 
     def test_orchestrator_emits_inspection_events(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _write_settings(tmp)
         store = MemoryStore(tmp / "memory" / "experience.sqlite3")
@@ -1158,7 +1198,7 @@ class TestMetaInspection(unittest.TestCase):
         self.assertIn("suggestion", inspections[0])
 
     def test_inspect_and_evolve_cooldown(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = self._store(tmp)
         for _ in range(3):
             store.record_run_metrics("统计沙箱里的文件", 100, 2, 0, "ok")
@@ -1185,7 +1225,7 @@ class TestMetaInspection(unittest.TestCase):
 
 class TestWorkBuddyGUI(unittest.TestCase):
     def _home(self) -> Path:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         (tmp / "Desktop").mkdir(parents=True)
         (tmp / "Desktop" / "report.pdf").write_text("pdf", encoding="utf-8")
         return tmp
@@ -1243,7 +1283,7 @@ class TestWorkBuddyGUI(unittest.TestCase):
 
 class TestMemoryBypass(unittest.TestCase):
     def test_find_exact_returns_structured_sop(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         store = MemoryStore(tmp / "e.sqlite3")
         store.save_experience(
             "统计沙箱里的文件",
@@ -1256,7 +1296,7 @@ class TestMemoryBypass(unittest.TestCase):
         self.assertEqual(match["meta"]["calls"][0]["skill"], "sandbox_index")
 
     def test_second_identical_run_uses_bypass(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         settings = _write_settings(tmp)
 
         first = Orchestrator(
@@ -1275,7 +1315,7 @@ class TestMemoryBypass(unittest.TestCase):
 
 
     def test_bypass_skips_mock_experience_for_host(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator = Orchestrator(
             repo_root=ROOT, settings_path=_write_settings(tmp), provider="mock", verbose=False
         )
@@ -1288,7 +1328,7 @@ class TestMemoryBypass(unittest.TestCase):
         self.assertIsNone(orchestrator._try_bypass("获取本地系统信息"))
 
     def test_bypass_allows_same_provider(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator = Orchestrator(
             repo_root=ROOT, settings_path=_write_settings(tmp), provider="mock", verbose=False
         )
@@ -1304,7 +1344,7 @@ class TestMemoryBypass(unittest.TestCase):
 
 class TestDebate(unittest.TestCase):
     def test_three_round_debate_then_arbitration(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator = Orchestrator(
             repo_root=ROOT,
             settings_path=_write_settings(tmp),
@@ -1324,7 +1364,7 @@ class TestDebate(unittest.TestCase):
         self.assertTrue(payload["human_arbitration"])
 
     def test_workbuddy_continues_gui_task(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         home = tmp / "home"
         (home / "Desktop").mkdir(parents=True)
         (home / "Desktop" / "report.pdf").write_text("pdf", encoding="utf-8")
@@ -1429,7 +1469,7 @@ class TestLearningLoop(unittest.TestCase):
         return orchestrator, mini
 
     def test_brief_offline(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator, mini = self._orchestrator(tmp)
         session = LearningSession(orchestrator)
         brief = session.brief("LLM agent memory", offline=True)
@@ -1466,7 +1506,7 @@ class TestLearningLoop(unittest.TestCase):
         self.assertLessEqual(len(compact["projects"][0]["readme_excerpt"]), 600)
 
     def test_absorb_registers_skill_and_rule(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator, mini = self._orchestrator(tmp)
         session = LearningSession(orchestrator)
         session.brief("LLM agent memory", offline=True)
@@ -1485,7 +1525,7 @@ class TestLearningLoop(unittest.TestCase):
 
     def test_absorb_is_idempotent(self) -> None:
         """重复吸收同一项目应成功复用已有技能，而不是报“已存在”失败。"""
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator, mini = self._orchestrator(tmp)
         session = LearningSession(orchestrator)
         session.brief("LLM agent memory", offline=True)
@@ -1504,7 +1544,7 @@ class TestLearningLoop(unittest.TestCase):
         self.assertEqual(names.count(second["skill"]), 1)
 
     def test_absorb_denied_writes_nothing(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         orchestrator, mini = self._orchestrator(tmp, auto="deny")
         session = LearningSession(orchestrator)
         session.brief("LLM agent memory", offline=True)
@@ -1530,7 +1570,7 @@ class TestCodeHealth(unittest.TestCase):
         self.assertTrue(health["ok"], health)
 
     def test_scan_detects_missing_import(self) -> None:
-        root = self._broken_root(Path(tempfile.mkdtemp()))
+        root = self._broken_root(_mkdtemp(self))
         health = scan_code_health(root)
         self.assertFalse(health["ok"])
         self.assertTrue(any(item["module"] == "surely_missing_module_xyz" for item in health["missing_imports"]))
@@ -1543,7 +1583,7 @@ class TestCodeHealth(unittest.TestCase):
         from core import orchestrator as orchestrator_module
 
         # 隔离：heal 会写 memory/health_report.md，用 mini repo 当默认仓库
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         (mini / "config").mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "config" / "models.json", mini / "config" / "models.json")
@@ -1554,7 +1594,7 @@ class TestCodeHealth(unittest.TestCase):
         self.assertIn("[heal] ok=True", buffer.getvalue())
 
     def test_heal_requires_hitl(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         root = self._broken_root(tmp)
         hitl = HITLInterceptor(RULES, auto="deny", audit_path=tmp / "audit.jsonl")
         agent = MetaAgent(
@@ -1573,7 +1613,7 @@ class TestCodeHealth(unittest.TestCase):
         self.assertFalse((root / "requirements.txt").exists())
 
     def test_heal_appends_missing_dependency(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         root = self._broken_root(tmp)
         hitl = HITLInterceptor(RULES, auto="approve", audit_path=tmp / "audit.jsonl")
         agent = MetaAgent(
@@ -1592,7 +1632,7 @@ class TestCodeHealth(unittest.TestCase):
         self.assertIn("surely_missing_module_xyz", requirements)
 
     def test_inspection_reports_health_issue(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         root = self._broken_root(tmp)
         store = MemoryStore(tmp / "e.sqlite3")
         report = inspect_system(store, None, code_root=root)
@@ -1601,7 +1641,7 @@ class TestCodeHealth(unittest.TestCase):
 
 class TestLearningBridge(unittest.TestCase):
     def test_learning_brief_returns_selection_pending(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         settings = _write_settings(tmp)
         proc = subprocess.run(
             [
@@ -1669,7 +1709,7 @@ class TestMisakaNetKnowledge(unittest.TestCase):
         from core import knowledge as knowledge_module
         from skills.misakanet_lessons import run
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         with mock.patch.object(knowledge_module, "ROOT", tmp):
             result = run({"keyword": "gbk", "limit": 3})
         self.assertTrue(result["ok"], result)
@@ -1681,7 +1721,7 @@ class TestMisakaNetKnowledge(unittest.TestCase):
         from core import knowledge as knowledge_module
         from skills.misakanet_lessons import run
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         with mock.patch.object(knowledge_module, "ROOT", tmp):
             result = run({"keyword": "编码", "limit": "not-a-number"})
         self.assertTrue(result["ok"], result)
@@ -1696,7 +1736,7 @@ class TestMisakaNetKnowledge(unittest.TestCase):
         """自定义 memory 目录时，命中埋点不能写回仓库默认 memory/。"""
         from core.knowledge import KnowledgeBase
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         with mock.patch.dict(os.environ, {"MOSS_MEMORY_DIR": str(tmp)}):
             kb = KnowledgeBase()
             self.assertEqual(kb.hits_path, tmp / "knowledge_hits.jsonl")
@@ -1707,7 +1747,7 @@ class TestMisakaNetKnowledge(unittest.TestCase):
     def test_resolve_memory_dir_priority(self) -> None:
         from core import knowledge as knowledge_module
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         with mock.patch.dict(os.environ, {"MOSS_MEMORY_DIR": str(tmp)}):
             self.assertEqual(knowledge_module.resolve_memory_dir(), tmp)
         with mock.patch.object(knowledge_module, "ROOT", tmp):
@@ -1722,7 +1762,7 @@ class TestMisakaNetKnowledge(unittest.TestCase):
     def test_skill_hits_follow_moss_memory_dir(self) -> None:
         from skills.misakanet_lessons import run
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         repo_hits = ROOT / "memory" / "knowledge_hits.jsonl"
         before = repo_hits.read_bytes() if repo_hits.exists() else None
         with mock.patch.dict(os.environ, {"MOSS_MEMORY_DIR": str(tmp)}):
@@ -1734,7 +1774,7 @@ class TestMisakaNetKnowledge(unittest.TestCase):
 
     def test_knowledge_task_end_to_end_no_false_safety_deadlock(self) -> None:
         """回归：正常表述里的“注入”（如注入环境变量）不应触发安全辩论死锁。"""
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         from core import knowledge as knowledge_module
@@ -1754,7 +1794,7 @@ class TestMisakaNetKnowledge(unittest.TestCase):
 
         from core import main as cli
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         buffer = io.StringIO()
         with mock.patch.object(cli, "_memory_dir", return_value=tmp), contextlib.redirect_stdout(buffer):
             code = cli.main(["--knowledge"])
@@ -1773,7 +1813,7 @@ class TestImportedSkills(unittest.TestCase):
     def test_disk_audit_reports_sizes_and_skips_source_and_forbidden(self) -> None:
         from skills import disk_audit
 
-        root = Path(tempfile.mkdtemp())
+        root = _mkdtemp(self)
         self._put(root, "cache/blob.bin", 1.2)
         self._put(root, "src/main.py", 1.0)
         self._put(root, "WinSxS/big.dll", 2.0)
@@ -1793,7 +1833,7 @@ class TestImportedSkills(unittest.TestCase):
     def test_disk_audit_compare_detects_growth(self) -> None:
         from skills import disk_audit
 
-        root = Path(tempfile.mkdtemp())
+        root = _mkdtemp(self)
         self._put(root, "big/a.bin", 1.0)
         first = disk_audit.run(
             {"root": str(root), "min_mb": 0.1, "snapshot": True, "compare": False}
@@ -1812,7 +1852,7 @@ class TestImportedSkills(unittest.TestCase):
     def test_dependency_audit_flags_unpinned_and_install_hooks(self) -> None:
         from skills import dependency_audit
 
-        root = Path(tempfile.mkdtemp())
+        root = _mkdtemp(self)
         (root / "requirements.txt").write_text(
             "requests>=2.0\nflask==2.3.0\ngit+https://example.com/x.git\n", encoding="utf-8"
         )
@@ -1838,7 +1878,7 @@ class TestImportedSkills(unittest.TestCase):
     def test_doc_sync_detects_broken_link_and_version_mismatch(self) -> None:
         from skills import doc_sync
 
-        root = Path(tempfile.mkdtemp())
+        root = _mkdtemp(self)
         (root / "README.md").write_text(
             "[ok](docs/a.md) [bad](docs/missing.md)\n", encoding="utf-8"
         )
@@ -1909,8 +1949,8 @@ class TestSecurityHardening(unittest.TestCase):
     def test_disk_audit_rejects_snapshot_outside_root(self) -> None:
         from skills import disk_audit
 
-        root = Path(tempfile.mkdtemp())
-        outside = Path(tempfile.mkdtemp())
+        root = _mkdtemp(self)
+        outside = _mkdtemp(self)
         result = disk_audit.run(
             {"root": str(root), "snapshot": True, "snapshot_dir": str(outside)}
         )
@@ -1920,7 +1960,7 @@ class TestSecurityHardening(unittest.TestCase):
     def test_scaffold_rejects_root_outside_repo(self) -> None:
         from skills import skill_scaffold
 
-        outside = Path(tempfile.mkdtemp())
+        outside = _mkdtemp(self)
         (outside / "skills").mkdir()
         (outside / "skills" / "skill_registry.json").write_text(
             '{"skills": []}', encoding="utf-8"
@@ -1945,7 +1985,7 @@ class TestSkillScaffold(unittest.TestCase):
     def _root(self) -> Path:
         base = ROOT / ".tmp-tests"
         base.mkdir(exist_ok=True)
-        root = Path(tempfile.mkdtemp(dir=base))
+        root = _mkdtemp(self, dir=base)
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         (root / "skills").mkdir()
         (root / "skills" / "skill_registry.json").write_text(
@@ -2046,8 +2086,8 @@ class TestEcosystemManifest(unittest.TestCase):
     def test_catalogs_temp_home_and_dsh(self) -> None:
         from skills import ecosystem_manifest
 
-        home = Path(tempfile.mkdtemp())
-        dsh = Path(tempfile.mkdtemp())
+        home = _mkdtemp(self)
+        dsh = _mkdtemp(self)
 
         connector = (
             home / ".workbuddy" / "connectors-marketplace-sources" / "x"
@@ -2086,8 +2126,8 @@ class TestEcosystemManifest(unittest.TestCase):
     def test_cache_roundtrip_and_refresh(self) -> None:
         from skills import ecosystem_manifest
 
-        home = Path(tempfile.mkdtemp())
-        dsh = Path(tempfile.mkdtemp())
+        home = _mkdtemp(self)
+        dsh = _mkdtemp(self)
         connector = (
             home / ".workbuddy" / "connectors-marketplace-sources" / "x"
             / "connectors" / "foo" / "skills" / "s1"
@@ -2116,7 +2156,7 @@ class TestEcosystemManifest(unittest.TestCase):
     def test_include_filter(self) -> None:
         from skills import ecosystem_manifest
 
-        home = Path(tempfile.mkdtemp())
+        home = _mkdtemp(self)
         plugin = home / ".codex" / ".tmp" / "plugins" / "plugins" / "alpha" / "skills" / "s"
         plugin.mkdir(parents=True)
         (plugin / "SKILL.md").write_text("---\nname: s\n---\n", encoding="utf-8")
@@ -2153,7 +2193,7 @@ class TestDelegation(unittest.TestCase):
     """原生派生：MOSS 只拆解/审查/记忆，执行交给 dsh 子 Agent。"""
 
     def _orchestrator(self):
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         return Orchestrator(
@@ -2349,7 +2389,7 @@ class TestLedgerAndHandoff(unittest.TestCase):
     """P1 派单台账 + P2 记忆分层/交接。"""
 
     def _orchestrator(self):
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         return Orchestrator(
@@ -2359,7 +2399,7 @@ class TestLedgerAndHandoff(unittest.TestCase):
     def test_handoff_roundtrip_and_size_cap(self) -> None:
         from core.handoff import HandoffStore
 
-        store = HandoffStore(tempfile.mkdtemp(), max_bytes=160)
+        store = HandoffStore(_mkdtemp(self), max_bytes=160)
         result = store.write("进度：P1；下一步：P2；卡点：无")
         self.assertTrue(result["ok"])
         self.assertIn("P1", store.read())
@@ -2434,7 +2474,7 @@ class TestLedgerAndHandoff(unittest.TestCase):
     def test_memory_layer_stats(self) -> None:
         from core.memory import MemoryStore
 
-        store = MemoryStore(Path(tempfile.mkdtemp()) / "m.sqlite3")
+        store = MemoryStore(_mkdtemp(self) / "m.sqlite3")
         store.save_experience("任务 A", "SOP A", layer="L2")
         store.save_experience("任务 B", "SOP B")
         self.assertEqual(store.stats()["by_layer"].get("L2"), 1)
@@ -2445,7 +2485,7 @@ class TestDebateConvergence(unittest.TestCase):
     """辩论：没有新论据就停，不钻牛角尖；开工前先收集情报。"""
 
     def _orchestrator(self):
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         return Orchestrator(
@@ -2619,7 +2659,7 @@ class TestKnowledgeSnapshot(unittest.TestCase):
         import core.knowledge as knowledge_module
         from core.knowledge import KnowledgeBase
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         with mock.patch.object(knowledge_module, "ROOT", tmp):
             kb = KnowledgeBase()
             hits = kb.search("编码", limit=2)
@@ -2634,7 +2674,7 @@ class TestKnowledgeSnapshot(unittest.TestCase):
 
 class TestAutoHandoff(unittest.TestCase):
     def _orch(self):
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         return Orchestrator(repo_root=mini, settings_path=settings, provider="mock",
@@ -2674,7 +2714,7 @@ class TestUsageTelemetry(unittest.TestCase):
     def test_record_and_summarize(self) -> None:
         from core.memory import MemoryStore
 
-        store = MemoryStore(Path(tempfile.mkdtemp()) / "u.sqlite3")
+        store = MemoryStore(_mkdtemp(self) / "u.sqlite3")
         store.record_usage(
             task_summary="任务 A", provider="mock", skills=["system_info"],
             llm_calls=2, prompt_tokens=10, completion_tokens=5, elapsed_ms=120, status="ok",
@@ -2693,7 +2733,7 @@ class TestUsageTelemetry(unittest.TestCase):
         self.assertEqual(summary["avg_elapsed_ms"], 250.0)
 
     def test_gc_usage_keeps_newest_and_recent_union(self) -> None:
-        store = MemoryStore(Path(tempfile.mkdtemp()) / "u.sqlite3")
+        store = MemoryStore(_mkdtemp(self) / "u.sqlite3")
         for i in range(3):
             store.record_usage(
                 task_summary=f"old{i}", provider="mock", skills=[], llm_calls=1,
@@ -2712,7 +2752,7 @@ class TestUsageTelemetry(unittest.TestCase):
         self.assertEqual(store.usage_summary()["runs"], 2)
 
     def test_gc_usage_recent_window_protects_beyond_keep(self) -> None:
-        store = MemoryStore(Path(tempfile.mkdtemp()) / "u.sqlite3")
+        store = MemoryStore(_mkdtemp(self) / "u.sqlite3")
         for i in range(4):
             store.record_usage(
                 task_summary=f"new{i}", provider="mock", skills=[], llm_calls=1,
@@ -2728,7 +2768,7 @@ class TestUsageTelemetry(unittest.TestCase):
 
         from core import main as cli
 
-        store_path = Path(tempfile.mkdtemp()) / "u.sqlite3"
+        store_path = _mkdtemp(self) / "u.sqlite3"
         store = MemoryStore(store_path)
         store.record_usage(
             task_summary="old", provider="mock", skills=[], llm_calls=1,
@@ -2746,7 +2786,7 @@ class TestUsageTelemetry(unittest.TestCase):
         self.assertEqual(report["days"], 1)
 
     def test_orchestrator_run_records_usage(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         orchestrator = Orchestrator(repo_root=mini, settings_path=settings, provider="mock",
@@ -2759,7 +2799,7 @@ class TestUsageTelemetry(unittest.TestCase):
     def test_delegation_records_kind(self) -> None:
         from core.delegation import Delegation
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         orchestrator = Orchestrator(repo_root=mini, settings_path=settings, provider="mock",
@@ -2805,7 +2845,7 @@ class TestFinalOk(unittest.TestCase):
 
 class TestDelegateGrillCompose(unittest.TestCase):
     def test_grill_then_delegate_same_call(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         settings = _write_settings(tmp)
         base = [
             sys.executable, "-m", "core.dsh_bridge",
@@ -2853,7 +2893,7 @@ class TestContextCompaction(unittest.TestCase):
     def test_large_result_compacted_with_ref(self) -> None:
         from core.context import compact_tool_result
 
-        store = Path(tempfile.mkdtemp())
+        store = _mkdtemp(self)
         big = {
             "ok": True,
             "skill": "ecosystem_manifest",
@@ -2919,7 +2959,7 @@ class TestGrill(unittest.TestCase):
     def test_session_records_answers_and_writes_files(self) -> None:
         from core.grill import GrillSession
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         session = GrillSession("整理沙箱文件", root=tmp, max_questions=3, answers=["1", "?", "自定义答案"])
         result = session.run()
 
@@ -2938,7 +2978,7 @@ class TestGrill(unittest.TestCase):
     def test_non_interactive_defaults_are_labelled(self) -> None:
         from core.grill import GrillSession
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         result = GrillSession("整理沙箱文件", root=tmp, max_questions=2).run()
         self.assertEqual(len(result.answers), 2)
         self.assertTrue(all(a.source == "default" for a in result.answers))
@@ -2948,7 +2988,7 @@ class TestGrill(unittest.TestCase):
     def test_resume_keeps_answered_and_asks_rest(self) -> None:
         from core.grill import GrillSession, plan_questions
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         questions = plan_questions("整理沙箱文件", 2)
         data = {
             "id": "s1",
@@ -2982,7 +3022,7 @@ class TestGrill(unittest.TestCase):
             seen.append((question.id, index, total))
             return "1"
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         result = GrillSession("整理沙箱文件", root=tmp, max_questions=2, asker=asker).run()
         self.assertEqual(len(seen), 2)
         self.assertEqual(seen[0][1], 1)
@@ -2992,7 +3032,7 @@ class TestGrill(unittest.TestCase):
     def test_interrupt_preserves_progress_and_resume_completes(self) -> None:
         from core.grill import GrillSession
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         calls = {"n": 0}
 
         def asker(question, index: int, total: int) -> str:
@@ -3018,7 +3058,7 @@ class TestGrill(unittest.TestCase):
     def test_skipped_answer_is_default_not_human(self) -> None:
         from core.grill import SKIP_SENTINEL, GrillSession
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         result = GrillSession(
             "整理沙箱文件", root=tmp, max_questions=1, asker=lambda q, i, t: SKIP_SENTINEL
         ).run()
@@ -3043,7 +3083,7 @@ class TestGrill(unittest.TestCase):
 
 class TestDelegationBridge(unittest.TestCase):
     def test_plan_then_resume_with_reports(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         settings = _write_settings(tmp)
         base = [
             sys.executable, "-m", "core.dsh_bridge",
@@ -3085,7 +3125,7 @@ class TestHumanTaskBridge(unittest.TestCase):
         from core.orchestrator import Orchestrator
         from core.types import Plan, Step
 
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         settings = _write_settings(tmp)
         orchestrator = Orchestrator(
             repo_root=ROOT, settings_path=settings, provider="mock", verbose=False, auto_hitl="deny"
@@ -3153,7 +3193,7 @@ class TestHumanTaskBridge(unittest.TestCase):
 
 class TestGrillBridge(unittest.TestCase):
     def test_bridge_emits_grill_event(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         settings = _write_settings(tmp)
         proc = subprocess.run(
             [
@@ -3184,7 +3224,7 @@ class TestGrillBridge(unittest.TestCase):
 
     def test_bridge_grill_plan_then_resume_with_answers(self) -> None:
         """两段式：先只出问题（pending），宿主弹窗后再带 session + answers 继续。"""
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         settings = _write_settings(tmp)
         base = [
             sys.executable, "-m", "core.dsh_bridge",
@@ -3233,7 +3273,7 @@ class TestTokenBench(unittest.TestCase):
     """token 基准脚本：mock 通路可跑、结果可解析（真实基准需 Key，不在测试里跑）。"""
 
     def test_mock_benchmark_runs(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         proc = subprocess.run(
             [sys.executable, "scripts/token_bench.py", "--label", "t", "--provider", "mock",
              "--out", str(tmp)],
@@ -3258,7 +3298,7 @@ class TestMossBrain(unittest.TestCase):
         )
 
     def test_knowledge_search_isolated_hits(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         repo_hits = ROOT / "memory" / "knowledge_hits.jsonl"
         before = repo_hits.read_bytes() if repo_hits.exists() else None
         proc = self._run("knowledge", "UnicodeDecodeError", env_extra={"MOSS_MEMORY_DIR": str(tmp)})
@@ -3269,7 +3309,7 @@ class TestMossBrain(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_remember_recall_and_handoff(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         env = {"MOSS_MEMORY_DIR": str(tmp), "MOSS_MEMORY_DB": str(tmp / "exp.sqlite3")}
         p1 = self._run("remember", "--task", "整理日志", "--sop", "先按日期分组", env_extra=env)
         self.assertEqual(p1.returncode, 0, p1.stderr)
@@ -3355,7 +3395,7 @@ class TestTokenOptimizations(unittest.TestCase):
     """token 优化的行为回归：可以压缩上下文，但不能拿掉可判信息。"""
 
     def _mini(self):
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         mini = _make_mini_repo(tmp)
         settings = _mini_settings(mini, tmp)
         orchestration = Orchestrator(
@@ -3573,7 +3613,7 @@ class TestHumanTaskDispatch(unittest.TestCase):
         return delegation, payload
 
     def test_human_step_has_no_model_or_budget(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         _delegation, payload = self._delegation(tmp)
         human = next(s for s in payload["steps"] if s["id"] == "S1")
         agent = next(s for s in payload["steps"] if s["id"] == "S2")
@@ -3597,7 +3637,7 @@ class TestHumanTaskDispatch(unittest.TestCase):
         self.assertEqual(skipped["kind"], "invalid")
 
     def test_submit_reply_creates_report(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         delegation, payload = self._delegation(tmp)
         result = delegation.submit_human_reply(
             payload["session_id"], "S1", "task_complete: Docker 24.0.7 运行中"
@@ -3608,7 +3648,7 @@ class TestHumanTaskDispatch(unittest.TestCase):
         self.assertTrue(delegation.human_tasks(payload["session_id"])[0]["answered"])
 
     def test_blocked_reply_marks_failed(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         delegation, payload = self._delegation(tmp)
         result = delegation.submit_human_reply(
             payload["session_id"], "S1", "task_blocked: 没装 Docker"
@@ -3619,20 +3659,20 @@ class TestHumanTaskDispatch(unittest.TestCase):
 
     def test_agent_cannot_answer_human_step(self) -> None:
         """delegate_results 是 AI 通道，交 human_task 报告必须被拒。"""
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         delegation, payload = self._delegation(tmp)
         with self.assertRaises(ValueError) as caught:
             delegation.complete(payload["session_id"], [{"id": "S1", "status": "ok", "summary": "我替你说完成了"}])
         self.assertIn("human_task", str(caught.exception))
 
     def test_non_human_step_rejects_human_channel(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         delegation, payload = self._delegation(tmp)
         with self.assertRaises(ValueError):
             delegation.submit_human_reply(payload["session_id"], "S2", "task_complete: x")
 
     def test_invalid_reply_rejected(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         delegation, payload = self._delegation(tmp)
         with self.assertRaises(ValueError):
             delegation.submit_human_reply(payload["session_id"], "S1", "我觉得可以")
@@ -3657,7 +3697,7 @@ class TestTeachMe(unittest.TestCase):
         )
 
     def _env(self) -> Path:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = _mkdtemp(self)
         (tmp / "skills").mkdir()
         (tmp / "skills" / "skill_registry.json").write_text('{"skills": []}', encoding="utf-8")
         return tmp

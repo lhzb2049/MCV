@@ -11,10 +11,18 @@ mode="${1:-all}"
 fail=0
 
 echo "== 1/4 Python 单元测试 =="
+temp_before=$(python -c "import glob,os,tempfile;print(len(glob.glob(os.path.join(tempfile.gettempdir(),'moss-test-*'))))")
 if python -m unittest discover -s tests; then
   :
 else
   fail=1
+fi
+temp_after=$(python -c "import glob,os,tempfile;print(len(glob.glob(os.path.join(tempfile.gettempdir(),'moss-test-*'))))")
+if [ "${temp_after:-0}" -gt "${temp_before:-0}" ]; then
+  echo "临时目录泄漏：moss-test-* ${temp_before} -> ${temp_after}" >&2
+  fail=1
+else
+  echo "临时目录自清：moss-test-* ${temp_before} -> ${temp_after}"
 fi
 
 if [ "$mode" = "fast" ]; then

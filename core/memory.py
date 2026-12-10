@@ -17,6 +17,7 @@ import difflib
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -135,10 +136,20 @@ class MemoryStore:
             if "layer" not in columns:
                 conn.execute("ALTER TABLE experiences ADD COLUMN layer TEXT NOT NULL DEFAULT 'L4'")
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
+        """每次操作新开连接，并在退出时**真正关闭**。
+
+        `with sqlite3.Connection` 只管理事务、不关连接；旧实现会让句柄一直悬着，
+        Windows 下文件被锁住（测试临时目录 rmtree 失败，%TEMP% 泄漏）。
+        """
         conn = sqlite3.connect(str(self.path), timeout=10)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
 
     # ---------------------------------------------------------------- 写入
     def save_experience(
