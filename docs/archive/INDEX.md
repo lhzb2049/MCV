@@ -17,3 +17,4 @@
 | 2026-12-09 | Phase 9：证据门控 + PTC 试点 | 完成（PTC 未接主链路） | [2026-12-09-phase9-evidence-gate-ptc.md](2026-12-09-phase9-evidence-gate-ptc.md) |
 | 2026-12-10 | 修复 %TEMP% 运行沙箱泄漏（BUG-2026-12-10-01） | 完成 | [2026-12-10-temp-sandbox-leak-fix.md](2026-12-10-temp-sandbox-leak-fix.md) |
 | 2026-12-10 | 整合 WorkBuddy Phase 9（断言闸门 / PTC 只读桥）到 main | 完成（PTC 未接主链路） | [2026-12-10-phase9-merge.md](2026-12-10-phase9-merge.md) |
+| 2026-12-10 | 试装评估 sugar（队列/证据链/看板） | 完成（DSH 插件未激活） | [2026-12-10-sugar-eval.md](2026-12-10-sugar-eval.md) |
