@@ -3899,6 +3899,27 @@ class TestAssertionGate(unittest.TestCase):
             self.assertEqual(_numbers_in(text), [], text)
         self.assertEqual(_numbers_in("发现 42 个问题"), ["42"])
 
+    def test_negated_success_claim_not_flagged(self) -> None:
+        """回归：失败报告如实说「未完成/尚未通过」时不得判成状态造假（fail-closed 假阳性）。"""
+        result = self._run(
+            ["S1", "S2"],
+            [
+                {"step_id": "S1", "status": "failed", "summary": "未完成：依赖缺失", "error": "boom"},
+                {"step_id": "S2", "status": "failed", "summary": "尚未通过校验，未执行删除"},
+            ],
+        )
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(result["issues"], [])
+
+    def test_negated_claim_still_flags_real_overclaim(self) -> None:
+        """反向保证：否定修复不能放过真正的状态造假。"""
+        result = self._run(
+            ["S1"],
+            [{"step_id": "S1", "status": "failed", "summary": "任务已成功完成", "error": "timeout"}],
+        )
+        self.assertEqual(result["verdict"], "fail")
+        self.assertIn("status_mismatch", [a["code"] for a in result["assertions"]])
+
     def test_delegate_reports_not_flagged(self) -> None:
         """回归：插件冒烟的委派报告（summary 含 step id、data 含 tokens）不得误报。"""
         reports = [

@@ -22,7 +22,7 @@
 ## 3. 改动后（必须）
 
 ```bash
-bash scripts/verify.sh          # Python 255 个用例 + dsh 插件冒烟，必须全绿
+bash scripts/verify.sh          # Python 257 个用例 + dsh 插件冒烟，必须全绿
 ```
 
 - 新增行为必须带测试（正向 + 负样本）；
