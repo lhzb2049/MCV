@@ -28,6 +28,7 @@
   "verdict": "pass",
   "score": 0.9,
   "issues": [],
+  "evidence": [],
   "suggestions": [],
   "answer": ""
 }
@@ -36,7 +37,23 @@
 - `verdict`：`pass` / `revise` / `fail`；
 - `score`：0~1 的置信度；
 - `issues`：字符串数组，每条一句话，指出具体步骤与字段；
+- `evidence`：**每条 issue 必须配一条可执行锚点**（见下）；无锚点的指控不得进 `issues`；
 - `answer`：可选。非空时代替主脑的汇总，作为最终答复（必须基于已有 report，不得新增事实）。
+
+### 证据锚点（硬性）
+
+每条指控必须能被别人**照着复核**，不接受"整体不够严谨"这类无法验证的判断：
+
+| 锚点类型 | 写法 | 例 |
+| --- | --- | --- |
+| `field_mismatch` | 步骤 + 字段 + 两边值 | `{"type":"field_mismatch","step":"S1","field":"status","value":"failed","claim":"成功"}` |
+| `provenance_miss` | 数字 + 应在何处 | `{"type":"provenance_miss","step":"S1","numbers":["42"]}` |
+| `missing_step` | 缺失的步骤 id | `{"type":"missing_step","missing":["S2"]}` |
+| `tool_output` | 工具结果里的原文片段 | `{"type":"tool_output","step":"S1","quote":"磁盘可用 85.3 GB"}` |
+
+**无法给出锚点的怀疑，写进 `suggestions` 而不是 `issues`，不阻塞 `pass`。**
+这条是 Arbiter 审计的直接教训：形式化验证里 38.1% 的证明是空洞的（证明了 A⇒A 这类
+废话），"看起来像指控"和"确实是违例"之间差一个可复核的锚点。
 
 ## 四、纪律
 
@@ -57,4 +74,5 @@
 1. 每轮只提出**新证据或新风险**；重复上一轮论点视为无效。
 2. 措辞、排版、字段命名等非阻塞问题记为 `follow-up`，不得单独阻止 `pass`。
 3. 只有安全类指控（注入/越权/凭据/HITL 绕过）才升级人类裁决。
-4. 无法验证的怀疑标注“未验证”，不要当作既成事实。
+4. 无法验证的怀疑标注“未验证”，不要当作既成事实；**没有证据锚点的一律进 `suggestions`**。
+5. 机器已判定的违例（`assertions` 字段）直接引用，不要重复论证——闸门已给出证据。

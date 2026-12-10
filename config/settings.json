@@ -34,6 +34,9 @@
     "enabled": true,
     "max_rounds": 3
   },
+  "assertions": {
+    "enabled": true
+  },
   "grill": {
     "enabled": true,
     "max_questions": 5

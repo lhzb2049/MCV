@@ -1117,7 +1117,60 @@ class Orchestrator:
         )
 
     # ------------------------------------------------------------------ 复核
+    def _assertion_gate(
+        self, plan: Plan, reports: list[WorkerReport]
+    ) -> dict[str, Any] | None:
+        """机器可判断言闸门：命中即返回 review，不调 Critic。
+
+        返回 None 表示机器层面无违例，交给 Critic 做语义判断。
+        只对确定性违例短路 —— 「答复能否一句话回答目标」这类不可判定的仍归 Critic。
+        """
+
+        cfg = self.settings.get("assertions") or {}
+        if not cfg.get("enabled", True):
+            return None
+
+        from core.assertions import run_assertions
+
+        result = run_assertions(
+            [step.id for step in plan.steps],
+            [report.to_dict() for report in reports],
+            titles=[step.title for step in plan.steps],
+            instructions=[step.instruction for step in plan.steps],
+            tool_results=[
+                json.dumps(report.data or {}, ensure_ascii=False) for report in reports
+            ],
+        )
+        if result["verdict"] == "pass":
+            return None
+
+        self._event(
+            {
+                "type": "assertion_gate",
+                "verdict": result["verdict"],
+                "codes": [item["code"] for item in result["assertions"]],
+            }
+        )
+        self._say(
+            f"[断言闸门] 机器可判违例 {len(result['assertions'])} 条 → {result['verdict']}"
+            "（跳过 Critic，不进辩论）"
+        )
+        return {
+            "verdict": result["verdict"],
+            "issues": result["issues"],
+            "assertions": result["assertions"],
+            "suggestions": ["以上为机器可判定的违例，已附可执行证据；请按证据修正后重跑"],
+            "gate": "assertions",
+        }
+
     def review(self, task: str, plan: Plan, reports: list[WorkerReport]) -> dict[str, Any]:
+        # Phase 9 证据门控：先跑机器可判断言，命中就直接给结论。
+        # 覆盖面/状态诚实/HITL 越权/数字溯源都是字段比对与集合运算，不需要 LLM——
+        # 让模型为这类问题写指控再互辩，是把可判定问题塞进不可判定通道。
+        gate = self._assertion_gate(plan, reports)
+        if gate is not None:
+            return gate
+
         # token 优化：只压缩过长的 summary；data 必须保留——
         # 评审实测表明隐藏 data 会让 Critic 判"可追溯性缺失"并触发 revise/辩论（回归）。
         slim_reports = []

@@ -14,4 +14,5 @@
 | 2026-12-08 | Phase 8：HITL 认知摩擦 / 人类任务派发 / 反向教学 | 完成（CLI 接入待做） | [2026-12-08-phase8-hitl-cognitive.md](2026-12-08-phase8-hitl-cognitive.md) |
 | 2026-12-08 | 整合为 moss-collab skill（复杂协作 / 日常检索） | 完成 | [2026-12-08-moss-collab-skill.md](2026-12-08-moss-collab-skill.md) |
 | 2026-12-08 | human_task 全链路（planner→桥→moss_human） | 完成 | [2026-12-08-human-task-chain.md](2026-12-08-human-task-chain.md) |
+| 2026-12-09 | Phase 9：证据门控 + PTC 试点 | 完成（PTC 未接主链路） | [2026-12-09-phase9-evidence-gate-ptc.md](2026-12-09-phase9-evidence-gate-ptc.md) |
 | 2026-12-10 | 修复 %TEMP% 运行沙箱泄漏（BUG-2026-12-10-01） | 完成 | [2026-12-10-temp-sandbox-leak-fix.md](2026-12-10-temp-sandbox-leak-fix.md) |

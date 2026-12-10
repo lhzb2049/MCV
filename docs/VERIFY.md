@@ -22,7 +22,7 @@ bash scripts/verify.sh
 
 ```
 == 1/4 Python 单元测试 ==
-Ran 233 tests in 8.0s
+Ran 255 tests in 8.0s
 OK
 == 2/4 dsh 插件冒烟（Node） ==
 ...
@@ -37,7 +37,7 @@ all plugin smoke checks passed
 也可以分开跑：
 
 ```bash
-python -m unittest discover -s tests -v      # 233 个用例
+python -m unittest discover -s tests -v      # 255 个用例
 node dsh-plugin/test/tool_smoke.mjs          # 56 项 PASS
 python scripts/check_docs.py                 # 链接/代码路径/计数/归档索引
 python scripts/check_isolation.py            # 内容哈希兜底：测试不写真实 memory
@@ -55,7 +55,7 @@ git config core.hooksPath .githooks
 钩子就是 `bash scripts/verify.sh`；不想跑时用 `git commit --no-verify`（仅限明确知道风险时）。
 CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scripts/verify.sh`）。
 
-**这 233 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
+**这 255 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py`）：
 
 | 测试类 | 验证点 |
 | --- | --- |
@@ -63,6 +63,8 @@ CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scr
 | `TestDenyReasonStats` | 巡检按理由聚合分布；主导理由重复给建议但**不自动改** HITL_RULES.md |
 | `TestHumanTaskDispatch` | human_task 步骤无模型/预算；回填只认 task_complete/task_blocked；AI 代答被拒 |
 | `TestTeachMe` | teach: 意见重构后必须重新审批；不改技能名；轮数上限不落盘 |
+| `TestPtcBridge` | PTC 只读桥：中间结果不进上下文、写技能被拒、循环聚合、超时、调用上限 |
+| `TestAssertionGate` | 机器可判断言闸门：覆盖面/状态诚实/HITL 越权/数字溯源/重复步骤；命中即短路 Critic（附 evidence） |
 | `TestSkillRegistry` | 两级加载、按需检索、token 节省估算 |
 | `TestExecutor` | 技能调用、未知技能、异常包装 |
 | `TestHITL` | 规则匹配、fs_delete/fs_write/email/gui 拦截、审批超时、审计落盘 |

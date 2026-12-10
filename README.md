@@ -104,6 +104,14 @@ Phase 3 起，它同时是 **dsh 的一个 Host 插件**：dsh 会话/终端里�
 | 七、筛选口径与未适配清单 | [docs/SKILLS_IMPORT.md](docs/SKILLS_IMPORT.md) | 哪些 skill 不适合（office 需第三方库、webapp 需浏览器、工作流类）、以及"适配三步法" |
 | 八、技能结果压缩 | [core/context.py](core/context.py)、[core/orchestrator.py](core/orchestrator.py) | 注入下一轮 LLM 的结果超过 `context.max_tool_result_bytes`（默认 8KB）时压缩为 total+head，完整结果落 `memory/context_results/` 可回读 |
 
+## Phase 9 迭代内容（证据门控 / PTC 试点）
+
+| 任务 | 落地位置 | 关键点 |
+| --- | --- | --- |
+| 一、机器可判断言闸门 | [core/assertions.py](core/assertions.py)、[core/orchestrator.py](core/orchestrator.py) | 覆盖面/状态诚实/HITL 越权/数字溯源/重复步骤 5 类断言，每条带可执行 evidence；命中即短路 Critic（零调用）不进辩论；无违例放行，语义判断仍归 Critic。开关 `settings.assertions.enabled` |
+| 二、Critic 证据锚点 | [agents/critic.md](agents/critic.md) | `issues` 每条必须配 `evidence`（4 种类型）；无锚点的怀疑进 `suggestions` 不阻塞 pass。依据：Arbiter 审计发现形式化验证里 38.1% 的证明是空洞的 |
+| 三、PTC 只读桥（试点） | [core/ptc.py](core/ptc.py) | 模型写代码调工具，中间结果不进上下文；只读白名单（写技能一律拒绝，否则 HITL 审批粒度会从「每次调用」退化成「整段代码」）；支持 `tools.xxx()` 与 `from tools import xxx` 两种形式；MAX_CALLS=50 + timeout 护栏 |
+
 ## Phase 8 迭代内容（HITL 认知摩擦 / 人类任务派发 / 反向教学）
 
 目标：防止人类沦为「无脑审批机器」，让人类承担决策、纠偏与感知角色。
@@ -210,7 +218,7 @@ MOSS-Lite/
 │   ├── models.json           # 模型池（fast/balanced/deep）+ 真实 api_model
 │   └── settings.json         # provider / critic / HITL / 记忆 / Meta-Agent 开关
 ├── scripts/verify.sh         # 一键自检（单测 + 插件冒烟）
-├── tests/test_smoke.py       # 224 个主测试
+├── tests/test_smoke.py       # 246 个主测试
 ├── tests/test_negative.py    # 9 条负样本验收
 ├── requirements.txt          # 运行时零依赖（可选扩展见文件注释）
 └── README.md
@@ -665,7 +673,7 @@ python -m core.main --provider openai "获取本地系统信息并生成一句�
 python -m unittest discover -s tests -v
 ```
 
-**233 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
+**255 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
 
 - 技能检索 / 两级渲染 / 未知技能纠正；
 - 按需加载闭环（首轮无详情、次轮有详情）；
