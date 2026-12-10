@@ -35,6 +35,34 @@ DELEGATION_RULES = """你是 MOSS-Lite 主脑委派给 dsh 的子 Agent。
 HUMAN_TASK_TYPE = "human_task"
 AI_TASK_TYPE = "agent_task"
 
+#: 报告状态别名 → MOSS 内部词表。A2A 会话状态用 completed/done，子 Agent
+#: 回执也常这么写；只认 "ok" 会把成功的工作判成 failed（实测 3/3 委派全红）。
+REPORT_STATUS_ALIASES = {
+    "ok": "ok",
+    "done": "ok",
+    "completed": "ok",
+    "complete": "ok",
+    "success": "ok",
+    "succeeded": "ok",
+    "passed": "ok",
+    "finished": "ok",
+    "failed": "failed",
+    "failure": "failed",
+    "error": "failed",
+    "need_human": "need_human",
+    "input_required": "need_human",
+    "blocked": "need_human",
+}
+
+
+def normalize_report_status(value: object) -> str:
+    """把宿主/子 Agent 的状态词归一成 ok | failed | need_human。"""
+
+    text = str(value or "").strip().lower()
+    if not text:
+        return "ok"
+    return REPORT_STATUS_ALIASES.get(text, text)
+
 # 人类任务的指派文案模板：必须写清「要你做什么」+「怎么回填」，否则人类也不知道该答什么。
 HUMAN_TASK_TEMPLATE = """【需要你亲自做一件事】{title}
 
@@ -383,7 +411,7 @@ class Delegation:
             reports.append(
                 WorkerReport(
                     step_id=step.id,
-                    status=str(raw.get("status") or "ok"),
+                    status=normalize_report_status(raw.get("status")),
                     summary=str(raw.get("summary") or "")[:2000],
                     data=raw.get("data") if isinstance(raw.get("data"), dict) else {},
                     skills_used=[str(s) for s in (raw.get("skills_used") or [])],
@@ -401,7 +429,7 @@ class Delegation:
             reports.append(
                 WorkerReport(
                     step_id=step.id,
-                    status=str(raw.get("status") or "ok"),
+                    status=normalize_report_status(raw.get("status")),
                     summary=str(raw.get("summary") or "")[:2000],
                     data=raw.get("data") if isinstance(raw.get("data"), dict) else {},
                     skills_used=[str(s) for s in (raw.get("skills_used") or [])],
@@ -427,7 +455,7 @@ class Delegation:
             reports.append(
                 WorkerReport(
                     step_id=step.id,
-                    status=str(raw.get("status") or "ok"),
+                    status=normalize_report_status(raw.get("status")),
                     summary=str(raw.get("summary") or "")[:2000],
                     data=raw.get("data") if isinstance(raw.get("data"), dict) else {},
                     skills_used=[str(s) for s in (raw.get("skills_used") or [])],

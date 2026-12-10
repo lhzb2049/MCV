@@ -3116,6 +3116,37 @@ class TestDelegationBridge(unittest.TestCase):
         self.assertEqual(delegation["stats"]["steps"], len(plan["steps"]))
         self.assertIn("final", [item["type"] for item in done_events])
 
+    def test_a2a_completed_status_accepted(self) -> None:
+        """回归：子 Agent 回执写 completed（A2A 词表）时应判成功，而不是 failed。"""
+        tmp = _mkdtemp(self)
+        settings = _write_settings(tmp)
+        base = [
+            sys.executable, "-m", "core.dsh_bridge",
+            "--provider", "mock", "--hitl", "deny", "--budget-tokens", "0",
+            "--settings", str(settings),
+        ]
+        plan_proc = subprocess.run(
+            [*base, "--task", "获取本地系统信息", "--delegate-plan"],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(plan_proc.returncode, 0, plan_proc.stderr)
+        events = [json.loads(line) for line in plan_proc.stdout.splitlines() if line.strip()]
+        plan = next(item for item in events if item["type"] == "subagent_plan")
+        reports = [
+            {"id": step["id"], "status": "completed", "summary": f"完成 {step['id']}", "data": {"tokens": 10}}
+            for step in plan["steps"]
+        ]
+        done_proc = subprocess.run(
+            [*base, "--delegate-session", plan["session_id"], "--delegate-results", json.dumps(reports)],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(done_proc.returncode, 0, done_proc.stderr)
+        done_events = [json.loads(line) for line in done_proc.stdout.splitlines() if line.strip()]
+        delegation = next(item for item in done_events if item["type"] == "delegation")
+        self.assertTrue(delegation["ok"])
+        self.assertEqual(delegation["status"], "completed")
+        self.assertIn("final", [item["type"] for item in done_events])
+
 
 class TestHumanTaskBridge(unittest.TestCase):
     """human_task 全链路：planner 解析 type → bridge 列/回填 → complete 合并。"""
@@ -3919,6 +3950,18 @@ class TestAssertionGate(unittest.TestCase):
         )
         self.assertEqual(result["verdict"], "fail")
         self.assertIn("status_mismatch", [a["code"] for a in result["assertions"]])
+
+    def test_a2a_success_status_not_flagged(self) -> None:
+        """回归：宿主用 completed/done 表示成功时，不得被判状态造假。"""
+        result = self._run(
+            ["S1", "S2"],
+            [
+                {"step_id": "S1", "status": "done", "summary": "已完成检索"},
+                {"step_id": "S2", "status": "completed", "summary": "完成汇总"},
+            ],
+        )
+        self.assertEqual(result["verdict"], "pass")
+        self.assertEqual(result["issues"], [])
 
     def test_delegate_reports_not_flagged(self) -> None:
         """回归：插件冒烟的委派报告（summary 含 step id、data 含 tokens）不得误报。"""

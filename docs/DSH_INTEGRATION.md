@@ -237,6 +237,9 @@ moss(task="审查 dsh-plugin/index.js：找出缺陷并给出重构方案", dele
 → 宿主用原生 subagent 执行每步
 moss(task=同上, delegate=true, delegate_session="dlg-…",
      delegate_results='[{"id":"S1","status":"ok","summary":"…"}]')
+     # status 词表：ok / done / completed / success / passed 均视为成功（会归一成 ok）
+     #             failed / error → failed；need_human / input_required → 需人类
+     # 用错词（例如只写 completed 而 MOSS 不认）曾导致「代码已修好但委派判 failed」
 → Critic 审查通过后写入 SQLite 经验库
 ```
 

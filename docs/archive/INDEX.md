@@ -19,3 +19,4 @@
 | 2026-12-10 | 整合 WorkBuddy Phase 9（断言闸门 / PTC 只读桥）到 main | 完成（PTC 未接主链路） | [2026-12-10-phase9-merge.md](2026-12-10-phase9-merge.md) |
 | 2026-12-10 | 试装评估 sugar（队列/证据链/看板） | 完成（DSH 插件未激活） | [2026-12-10-sugar-eval.md](2026-12-10-sugar-eval.md) |
 | 2026-12-10 | 哥德巴赫工作台路线验证（选题/认领/预检/交还） | 完成（未装 Lean、未提交证明） | [2026-12-10-goldbach-route-validation.md](2026-12-10-goldbach-route-validation.md) |
+| 2026-12-10 | 体系效果对照 Phase 1（A/B 三任务）+ MOSS 终态缺陷修复 | 完成（未重跑真实 B 臂） | [2026-12-10-moss-effect-phase1.md](2026-12-10-moss-effect-phase1.md) |
