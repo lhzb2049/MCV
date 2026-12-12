@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一键只读自检：Python 单元测试 + dsh 插件冒烟 + 文档漂移 + 隔离自检。
+# 一键只读自检：Python 单元测试 + dsh 插件冒烟 + 文档/技能漂移 + 隔离自检。
 # 不改写仓库文件（临时数据落在系统临时目录；memory/ 内容哈希前后不变），可反复运行。
 #
 #   bash scripts/verify.sh          # 全量
@@ -38,8 +38,13 @@ else
 fi
 
 echo
-echo "== 3/4 文档漂移检查 =="
+echo "== 3/4 文档与技能检查 =="
 if python scripts/check_docs.py; then
+  :
+else
+  fail=1
+fi
+if python scripts/check_skills.py; then
   :
 else
   fail=1
