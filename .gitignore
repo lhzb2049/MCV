@@ -41,3 +41,4 @@ memory/sandbox/*
 # 运行期探针产物
 memory/acceptance_probe.json
 memory/goldbach_stress.json
+memory/eye/
