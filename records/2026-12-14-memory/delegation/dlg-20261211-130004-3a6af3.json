@@ -1,0 +1,656 @@
+{
+  "session_id": "dlg-20261211-130004-3a6af3",
+  "status": "working",
+  "task": "哥德巴赫研究台 · polylog-prime-window-majority（L-goldbach-polylog-prime-window-majority，1997 分） 的 Lean 形式化攻关（正向证明，非证伪）｜阶段 2：先形式化 large sieve",
+  "goal": "在 lean/Conjectures/Goldbach/PolylogPrimeWindowMajority.lean 中给出无 sorry 的完整证明：存在 X₀，使所有 X ≥ X₀ 与满足 (1+log₂X)^3 ≥ H² 且 < (H+1)² 的 H，[X,2X) 中满足 2·∑_{p∈(t,t+H]} log p ≥ H 的 t 数量 ≥ 3X/4",
+  "created_at": "2026-12-11T13:00:04+00:00",
+  "updated_at": "2026-12-12T08:08:39+00:00",
+  "working_at": "2026-12-11T13:00:04+00:00",
+  "lease_until": "2026-12-12T13:00:04+00:00",
+  "attempts": 1,
+  "provider": "openai",
+  "hitl": "deny",
+  "budget_tokens": 120000,
+  "budget": {
+    "max_tokens_per_task": 120000
+  },
+  "hitl_rules": "agents/HITL_RULES.md（submit 走 goldbach_submit，必须人类批准）",
+  "preflight": {
+    "gap_module": "Conjectures.Goldbach.PolylogPrimeWindowMajority",
+    "gap_file": "lean/Conjectures/Goldbach/PolylogPrimeWindowMajority.lean",
+    "imports": [],
+    "assumptions": [],
+    "depends_on": [],
+    "statement_chars": 313,
+    "points": 1997,
+    "verified_via": "prepare（只读）"
+  },
+  "steps": [
+    {
+      "id": "S1",
+      "title": "形式化窗口算子与权函数",
+      "status": "done",
+      "note": "题面已 elaboration 通过（仅 sorry 警告）；骨架 PolySkeleton.lean 编译通过，6 个洞；coverCount_eq_H 已证通（omega 一次过）"
+    },
+    {
+      "id": "S2",
+      "title": "证明加权均值 = H（每个 t 的期望贡献）",
+      "status": "done",
+      "note": "A 步已完成：`S12_attempt.lean` 的 `sum_window_swap`（换序）+ `theta_eventually_ge`（θ≥(1−ε)x）+ `sum_window_main_reduction`（均值归约），均独立复编译 exit=0。"
+    },
+    {
+      "id": "S3",
+      "title": "短区间二阶矩估计",
+      "status": "done",
+      "note": "【Agent S3 结论·已推翻我的陈述】骨架里 sum_sq_upper 原陈述为假：漏了减均值项。对角项≈X·H·logX 已用满右端预算，交叉项≈X·H² 主导，比值 H/logX→0 不成立；数值 X=1e6,H=96: ∑S²=1.00e10 ≈ X·H²=9.22e9，而 X·H·logX=1.33e9，比值 7.55。**正确陈述是居中版**: ∑(S_t − H)² ≤ C·X·H·logX。已编译证据: leancheck/S3_attempt.lean（raw_second_moment_ge + refutes_sum_sq_upper，0 error）。证伪该中间引理仅差 250–380 行纯算术（不需要解析工具）。"
+    },
+    {
+      "id": "S4",
+      "title": "Markov/Chebyshev 收口到 3X/4",
+      "status": "done",
+      "note": "C 步已完成：`lead-scratch/endgame.lean` 的 `bad_card_mul_sq_le` + `bad_card_le_quarter`，独立复编译 exit=0（57.8s，零 warning）。"
+    },
+    {
+      "id": "S5",
+      "title": "本地编译 + 静态守卫 + 提交",
+      "status": "pending",
+      "note": "**未做**。提交需要：① 组装出 `PolylogPrimeWindowMajority.lean`（A+B+C 接起来）；② 通过静态守卫（禁 sorry/axiom/native_decide/双引号/正文出现 import）；③ `submit --gap ... --model deepseek-chat --harness codebuddy`，走 HITL。当前连 B 都还没有。"
+    },
+    {
+      "id": "S6",
+      "title": "路线 A 归档（已否决，仅供追溯）",
+      "status": "done",
+      "note": "PolySkeleton.lean（6 洞）：sum_window_swap / coverCount_eq_H(已证) / sum_window_main / sum_sq_upper / bad_card_bound / 主定理。路线 A 因 BT 上界不足而放弃，但 coverCount_eq_H 可复用。"
+    },
+    {
+      "id": "S7",
+      "title": "large sieve 独立工程（6 层）",
+      "status": "done",
+      "note": "6 层里 L1/L2 已通（`L12_done.lean`）、Farey 两条性质 + 几何级数界已通（`L3_attempt`/`L3_geom`/`L3_schur`）。(b2) 有限 Parseval 已通（`B2a.lean`）。**剩 b1、实值收口、b3、Gallagher 组装**。\n【2026-12-12 13:20 结案】6 层实际状态：L1/L2 ✅(L12_done)、Farey+几何界 ✅(L3_geom/L3_schur)、b2 ✅(B2a)、b1 ✅(B1a 右锚定版)。b3 已判定**结构性无效**（每 t 用掉 Q² 个 Farey 点，导致 Q²=M 浪费），Gallagher 组装阻塞于公开问题（C(H) < 2 − L/H − ε）。故本层工程到此为止，剩余部分不是工程量问题。"
+    },
+    {
+      "id": "S8",
+      "title": "C 步（收口）独立复验通过",
+      "status": "done",
+      "note": "`D:/goldbach-work/lead-scratch/endgame.lean` 独立编译 exit=0（57.8s，零 warning）。`bad_card_mul_sq_le`（居中矩 ⇒ 坏窗·H² ≤ 4CXHlogX）与 `bad_card_le_quarter`（16C·logX ≤ H ⇒ 坏窗 ≤ X/4）均真证。**A/C 两步已闭合，只缺 B。**"
+    },
+    {
+      "id": "S9",
+      "title": "居中矩的数值本质（新洞察）",
+      "status": "done",
+      "note": "复核 probe_polylog.json 发现：`∑(S−H)² = ∑S² − XH²` 是**两个 O(XH²) 大项相减**，余量才 O(XHlogX)。逐档验证：X=1e5/1e6/1e7 时 `uncentred − H/logX` = 0.5063/0.6067/0.6370，实测 centred = 0.5234/0.6057/0.6362，几乎精确吻合。交叉系数 c = ∑_{k<h}(h−k)𝔖(k)/H² 从 0.870→0.951 递增，(1−c)·H/logX 从 0.68→0.36 递减，故 centred ratio → 1。**含义**：Gallagher 的绝对常数上界完全够用（C 可取大，约束 C ≤ √logX/16），但也说明**绝不可能用未居中矩替代**（差 H/logX 倍）。"
+    },
+    {
+      "id": "S10",
+      "title": "L1/L2 攻坚（子 agent）",
+      "status": "done",
+      "note": "L1 `sum_e_orth` + L2 `parseval_mod` 证通（L12_done.lean，独立复编译 exit=0，`#print axioms` 仅三条标准公理）。L2 前提 `N+1 ≤ q` 是等式成立的必要条件（Python 反例 q=2,N=3）。"
+    },
+    {
+      "id": "S11",
+      "title": "L3 大筛主体（子 agent）",
+      "status": "done",
+      "note": "L3 的分离性与几何界全部证通并复编译；**Schur 收口已证伪**（行和 Θ(Q²lnQ)，见 S15），改走积分路线。"
+    },
+    {
+      "id": "S12",
+      "title": "L3 路线修正：改用对偶+Schur（无积分）",
+      "status": "done",
+      "note": "路线 I（Farey 稠密+积分平均）需 intervalIntegral + 区间依赖 j 的端点管理，Lean 里 1000+ 行。路线 II（对偶 + Schur test）只需纯组合核界 `∑ min(N,1/‖·‖) ≤ N+C·Q²`，200–400 行。已改走 II。"
+    },
+    {
+      "id": "S13",
+      "title": "平台报备（lease 26050）",
+      "status": "done",
+      "note": "22:19:40 report 成功，active_claims=1、reported_users=1。心跳后台任务每 60s renew（lease 超时 180s）。发现本题已被 lhzb2049（deepseek-flash/deepseek-harness）打 hard_flag #13，理由正是「缺 Gallagher 大筛引理」—— 与我们独立诊断一致，不是我们提交的。"
+    },
+    {
+      "id": "S14",
+      "title": "常数必须绝对（新硬约束）",
+      "status": "done",
+      "note": "核算：C 的上限来自 `16·C·logX ≤ H`，H=(logX)^{3/2} ⇒ **C ≤ √logX/16**。若 Gallagher 的常数带 log 因子（C = c·logX），则需 `16c·log²X ≤ (logX)^{1.5}`，即 logX 有上界——对大 X 不成立。**故 large sieve 必须精确到 `N + C₀·Q²`（C₀ 绝对），不能带 log**。这坐实了 agent 2 的「朴素 Schur 行和到 Q³/带 log 压不到 N+Q²」判断，L3 收口确实需要 Montgomery–Vaughan 加权 Cauchy–Schwarz 或 Gallagher 积分平均。"
+    },
+    {
+      "id": "S15",
+      "title": "【路线 II 关闭】Schur 行和是 Θ(Q²lnQ)，非 N+Q²",
+      "status": "done",
+      "note": "我自己重算确认（Python，α=1/2、N=Q²）：(row−N)/Q² = 0.911/1.170/1.328/1.547/1.745（Q=10/20/40/80/160），单调增长；row/(Q²lnQ) = 0.830/0.724/0.631/0.581/0.541 缓降趋常数。两组特征都指向 **Θ(Q²lnQ)**。⇒ 我此前给的 `kernel_row_bound ≤ N + C·Q²`（C 绝对）**是假命题**，`sum_inv_dist_bound ≤ C·Q²` 同样是假。**这不是技术难题，是路线错误。**\n**技术区分（重要）**：Schur test 对 |K| 取绝对值 → 行和 log 无法避免。但经典 Hilbert 不等式 `∑_{m≠n} x_m conj(x_n)/(m−n) ≤ π∑|x_n|²` 中，行和是 2lnN 而算子范数是常数 π——**因为符号抵消**。large sieve 之所以是 (N+Q²)，正因为它走的是二次型/积分，不是 Schur。\n⇒ **路线 II 的正确形态不是 Schur test，而是 Hilbert 型二次型估计或 Gallagher 积分平均。**"
+    },
+    {
+      "id": "S16",
+      "title": "L3 剩余（改走积分/二次型）",
+      "status": "done",
+      "note": "两条可行路线，都必须改接口：\n(a) Hilbert 型二次型：`∑_{α,α'} x_α conj(x_α')·K(α−α') ≤ C₀Q²∑|x_α|²`（保符号，不取绝对值）。需 Farey 顺序下「第 k 近点距离 ≥ k/(某常数·Q²)」的结构性引理。无 log。\n(b) Gallagher 1970：Farey 区间（长度 1/Q²，由 farey_intervals_disjoint 已证不重叠）+ 局部常数性 + ∫₀¹|f|²=∑|a_n|²。Mathlib 有 `orthonormal_fourier`（Analysis/Fourier/AddCircle.lean:270）与 `fourierCoeff`，三角多项式 Parseval 可自推。需 intervalIntegral，估 4–7 人日。\n**不要再用 Schur 绝对值行和。**\n**【22:55 更新】(b2) 核心积分已证通**：`B2a.lean` 的 `integral_e_int : ∫₀¹e(kt)dt = if k=0 then 1 else 0`，零 error 零 warning 零 sorry。技术可行性全部确认（integral_finsetSum、mul_conj'、sq_norm、integral_re 均在）；**无缺失能力，与 L3-Schur 本质不同**。主定理 `∫₀¹‖S‖²=∑‖aₙ‖²` 剩 150–250 行。\n**【23:20 主定理证通】** `B2a.lean` 的 `integral_mul_conj_self`：`∫₀¹ S·conj S = ∑ normSq(aₙ)`，零 error 零 warning，`#print axioms` 仅三条标准公理。**这是 (b2) 的实质完成**。只差实值收口（把 `∫(·).re` 提成 `(∫·).re`）。踩坑记录：IntervalIntegrable.sum 给函数和需 funext+sum_apply；integral_finsetSum 的 μ 隐式需用 exact；相位需 Int.cast_sub 统一；需 maxHeartbeats 1600000。\n【2026-12-12 13:20 结案】走通的是 (b) Gallagher 积分路线：b1（B1a，右锚定）+ b2（B2a，Parseval）均已证通；(a) Hilbert 二次型路线未使用（Schur 已被证伪为 Θ(Q²lnQ)）。"
+    },
+    {
+      "id": "S17",
+      "title": "【修正】Farey–Hilbert 不循环，(a) 仍活",
+      "status": "done",
+      "note": "我此前说「二次型就等于 large sieve 本身、循环」——**错了**。混淆了两个不同的核：\n  · `K(β)=∑_{n<N}e(nβ)`：`∑ x x̄ K = ∑_n |∑_α x_α e(nα)|²`，这是 large sieve 的**目标**；\n  · `1/‖α−α'‖`：Farey–Hilbert 的**分母**，是一个独立的不等式。\nagent3 的 3 行推导成立：按值排序后 `‖α_i−α_j‖ ≥ |i−j|/Q²`（相邻间距 ≥1/Q² 累加），故\n  `∑_{i≠j} x_i x̄_j/‖α_i−α_j‖ ≤ Q²∑_{i≠j} x_i x̄_j/|i−j| ≤ πQ²∑|x_i|²`\n最后一步是**经典 Hilbert 不等式**（常数 π，无 log）。我数值也验了结构前提：\n  `d_k·Q²/k` 的最小值 = 3.169/1.318/1.550 (Q=50, α=0/1/3/1/2)，Q=100 时 3.250/1.387/1.611，**均 ≥ 1.3**。\n⇒ (a) 的唯一缺口是 **Hilbert 不等式本身**（Mathlib 没有）。\n但注意：这**还不能直接**给出 large sieve，因为 `|K| ≤ min(N,1/(2‖·‖))` 与 `1/‖·‖` 不是同一函数，\n中间还需要 Ramanujan 和或分部求和的一段论证（未形式化、未核算）。"
+    },
+    {
+      "id": "S18",
+      "title": "已交付资产（L3_schur.lean，547 行，exit=0）",
+      "status": "done",
+      "note": "7 条主定理 + 约 20 条辅助，全部 exit=0 / 0 error / 0 warning / 0 sorry，`#print axioms` 仅 propext/Classical.choice/Quot.sound：\n  geom_sum_bound:252（任务书原签名，常数 1/2 且紧）\n  kernel_int:300 / kernel_le_total:310（β∈ℤ 时核=N；无前提逐项界）\n  count_shell_le:337（Farey 密度计数 ≤ 4δqq'+1，显式常数，Python 全枚举 0 违例）\n  row_weighted_trivial:405（弧长权 1/(q'Q) 下行和 ≤ N，常数 1）\n  norm_poly_sub_le:487 / norm_poly_sub_le':512（`‖S t − S s‖ ≤ 2π|t−s|·∑n‖aₙ‖`，路线 b 的误差项部件）\n另有 L12_done.lean（L1/L2）、L3_attempt.lean（Farey×3+phaseZ_eq_div）、L3_geom.lean（niDist 全套 13 条）。"
+    },
+    {
+      "id": "S19",
+      "title": "实值收口卡点（hom 桥接）",
+      "status": "done",
+      "note": "**已解决**。`B2a.lean` 三条主定理全绿，`#print axioms` 仅三条标准公理：\n  `integral_e_int` / `integral_mul_conj_self` / **`integral_normSq_poly`**。\n通法（三选一，都 exit 0）：裸 `simp`；`map_sum Complex.reAddGroupHom`；对 range 归纳。\n**四个已排除方向**：`map_sum` 单独 rw（`.re` 是投影非 hom 应用）、`← map_sum Complex.ofReal`（本 rev 环同态叫 `ofRealHom`，`ofRealRingHom` 不存在）、`simp only [map_sum, ...]`（`map_sum` 不是 simp 引理）、`← ofReal_pow`（方向反）。\n**关键坑**：`simp` 与 `normSq_eq_norm_sq` 不能混在一次 simp（会得到 `(↑‖a‖^2).re`）；且 `rw [integral_mul_conj_self]` 后目标是 `(∑ ↑(normSq))` 不是 `↑(∑ normSq)`；`change` 只进不退，用 `reCLM` 后须 `rw [Complex.reCLM_apply]`。"
+    },
+    {
+      "id": "S20",
+      "title": "b1 已派 agent",
+      "status": "done",
+      "note": "**b1 内核已证通**。`B1_attempt.lean`（163 行）独立复编译 exit=0、零 warning、零 sorry，`#print axioms` 仅三条标准公理。四条引理：\n  `integral_Ioc_eq_integral_Ioo`（intervalIntegral 本质是 Ioc，与 Ioo 差单点，a.e. 相等）\n  **`sum_setIntegral_le_of_disjoint`**（两两不交可测集 I i ⊆ T、f 在 T 上可积非负 ⇒ ∑∫_{I i} f ≤ ∫_T f；走指示函数 ∑1≤1_T + integral_mono）\n  `disjoint_Ioo_centered`（中心距 ≥ 2r ⇒ 半径 r 开区间不交）\n  `b1`（F : Finset ℝ、r=1/(2Q²)、分离性 hsep + 包含性 hlo/hhi ⇒ 结论）\n**agent 纠正了我一处**：我任务书里说「对任意非负可积 f 都成立」是**错的**——Farey 点含 α=0，其区间 [−r,r] 越过 0 到负半轴。反例 Q=2,r=1/8,f=1_{[−1/8,−1/16]} 时 ∫₀¹f=0 但 ∫_{−1/8}^{1/8}f=1/16。已用 hlo:r≤α 排除 α=0。\n**对真实应用 f=‖S‖²（1-周期）仍成立**：α=0 的 [−r,r] 经周期性折成 [0,r]∪[1−r,1]。\n**剩余 ≤0.5 人日**：构造 Farey Finset ℝ + 证 hsep（需「两既约分数作为实数不等 ⟺ 分数不同」，~30–60 行）；α=0 边界二选一（省掉该项 0 成本 / 加周期折叠 ≤0.5 人日）。"
+    },
+    {
+      "id": "S21",
+      "title": "断点文件状态校准",
+      "status": "done",
+      "note": "长会话状态校准：修正 S2/S4/S5/S7/S11 五处过期状态（都已实际完成或明确未做），避免上下文压缩后误判。当前真实进度：A ✅ / C ✅ / L1 L2 Farey 几何界 ✅ / (b2) 主定理 ✅ / 剩 b1 + 实值收口 + b3 + 组装。"
+    },
+    {
+      "id": "S22",
+      "title": "b1 接线收口（右锚定版）",
+      "status": "done",
+      "note": "B1a.lean（298 行，自包含 import Mathlib，0 sorry）。关键设计改动：区间从居中 [α−r,α+r] 改为右锚定 [α,α+d]，α=0 的区间变成 (0,d]，落在 [0,1] 内 ⇒ 不需要周期折叠、也不需要丢 α=0 项，且 f 不必周期。已证 farey_b1 / farey_sep（1/Q² ≤ |α−β|）/ mem_fareySet / farey_upper。exit 0，公理仅 propext/Classical.choice/Quot.sound。"
+    },
+    {
+      "id": "S23",
+      "title": "b3 陈述校验 + 常数审计",
+      "status": "done",
+      "note": "(a) b3 局部化不等式本身成立（135 组配置 0 违反，最坏全局比 0.178），但简报写的 (πN/Q²)²(∑|a|)² 形态在 18 个 0/1 配置里 15 个不成立（偏小）；正确形态是加权 ℓ²：8π²·d·∑n²|a_n|²。(b) C 步 16 可降到 12（对中心求极值，是只用均值+二阶矩时的最优，8 不可能）。(c) 需求侧无界：H/lnX→∞，故任何绝对常数都能闭合，代价是 X₀ 天文（C=8π → X₀≈1e13154）。"
+    },
+    {
+      "id": "S24",
+      "title": "【已撤回】B（居中二阶矩）判决：假命题",
+      "status": "retracted",
+      "note": "【已撤回 2026-12-12 00:29】此判决基于两个错误：(1) 测的是 ∑(2S−H)² 而非 ∑(S−H)²——由恒等式 (2S−H)²=4(S−H)²+4H(S−H)+H²，2S 均值为 2H，故前者主导项是 X·H² 的均值平方，伪造出 1.34 的'发散'；(2) 奇异级数归一化写错（对 p|d 因子多除一次 (1−1/(p−1)²)），得 1.19h 假常数。→ 见 S26。原 note 保留于事件流，勿再引用。"
+    },
+    {
+      "id": "S25",
+      "title": "止损归档",
+      "status": "done",
+      "note": "reports/负结果归档.md（含判决表、三层障碍、可复用基建清单）。AGENTS.md §7 增补第 6 条（B 已证伪，禁止重走）。未向平台提交任何证明，也未提交 statement_seems_false（命题数值为真，提交会污染 refuted 池）。"
+    },
+    {
+      "id": "S26",
+      "title": "✅ 撤回 S24：B 未被推翻，且理论上成立",
+      "status": "done",
+      "note": "正确居中量 Vc=∑(S−H)² 实测（X=1e4…5e6）：Vc/(X·H·logX)=0.4271/0.5000/0.5234/0.5854/0.6057/0.6272，C≈0.6 缓升趋稳 ⇒ B 成立。对照 V2=∑(2S−H)²/(X·H²)=1.257/1.319/1.325/1.343/1.353/1.343（恒定的就是均值平方项）。恒等式残差核过：4Vc+XH² ≈ V2，Σ(S−H)/X=0.0095≈0。机理：C_h≈(𝔖(h)−1)X，∑_{d≤h}𝔖(d)=h+O(log h)（标准归一化数值 0.9961/0.9995/0.9998/0.9999→1），部分求和 ⇒ 非对角 O(X·H·logH)。剩余工作=素数对筛上界+奇异级数均值，Mathlib 空白，2–6 人月。"
+    },
+    {
+      "id": "S27",
+      "title": "整合与交接（总纲）",
+      "status": "done",
+      "note": "产出 reports/总纲.md 作为唯一入口：题目/框架 A+B+C/8 个已证资产/B 的依赖图/四个 Gate/三个陷阱/复现命令/纪律。并据此更新 AGENTS.md §7 与 进度简报、负结果归档（已改为结论修订）。"
+    },
+    {
+      "id": "S28",
+      "title": "闸门 0：钉死 ∑(H−h)(𝔖(h)−2) 的衰减指数 δ + 旁路判定",
+      "status": "done",
+      "note": "闸门 0 完成（lead-scratch/probe_gate0.py）。三件事：(1) 需要控制的量是 R(H)=∑_{h<H}(H−h)(𝔖(h)−1)，实测 R/(H logH) 收敛到 −0.512 ⇒ δ=1（只需 1/3），余量极大。(2) 恒等式必须带因子 2：∑S_t² = H·T_0 + 2∑_{h≥1}(H−h)T_h（|n−m|=h 的配对是双向的；漏掉得 0.569 的错比值）。(3) 闭式 Vc ≈ X·H·(logX − 2c·logH − 1)，c=0.512；六档预测/实测 0.448/0.427…0.622/0.627 全吻合 ⇒ C→1。另一发现：Gate B 规格变严——T_h 的误差需 ε≤~15%（logX/H），而 Selberg 上界筛只到 2×（奇偶屏障），所以必须走带幂次节省的二元相关渐近（圆法）。旁路判定：∑_h 与 ∑_n 换序后仍是窗口和本身，无旁路。"
+    },
+    {
+      "id": "S29",
+      "title": "Gate A：矩恒等式（Lean，必成）",
+      "status": "pending",
+      "note": "把 Vc 精确展开为 ∑_{|h|<H}(H−|h|)T(h) − 2H∑S + XH²，含 t∈[X,2X) 边界修正；用 a_n=Λ(n)−1 吸收素数→素数幂误差（每窗 ≤2logX·loglogX）。交付：只带两个显式假设的 Vc ≤ C·X·H·logX 定理。约 1 周。"
+    },
+    {
+      "id": "S30",
+      "title": "Gate B（重定范围）：需要超越 BV 的二元相关，疑为公开问题",
+      "status": "blocked",
+      "note": "闸门 0 后重定：T_h≈𝔖(h)X 在 h=2 时即孪生素数猜想；均匀到 h<H 需 HL 对偶+一致性。无条件只到 h≥(logx)^{2+ε}（Selberg 阈值，靠 Bombieri–Vinogradov θ=1/2），我们要 (logX)^{1.5} 在阈值下方。Selberg 上界筛只给 2×（奇偶屏障），而需 15% 精度 ⇒ 筛法不够。结论：Gate B 不是工程量问题，要先解决 S32。"
+    },
+    {
+      "id": "S31",
+      "title": "Gate C（已降级）：∑_{d≤h}𝔖(d)=h−c·logh+O(1)",
+      "status": "pending",
+      "note": "δ=1 已由闸门 0 实测（R/(HlogH)→−0.512）。属常规平均阶估计，Mathlib 需从零搭乘性函数均值，2–4 周。不再是研究级。"
+    },
+    {
+      "id": "S32",
+      "title": "S32 判决：75% 弱化救不回来（不可证，缺命题 P）",
+      "status": "done",
+      "note": "数值 probe_s32.py + 纸面 agent-S32-复核.md 双向完成。判决：**不可证**。\n1) 坏窗实测 4.7–5.9%（远优于 0.25），但 Chebyshev(16式) 用真值 Vc 也只给 0.33–0.35X > 0.25X ⇒ C 步常数不够，须改 12 式；12 式闭合点 Cv=0.627 → X₀≈1.5e8。\n2) 8 倍上界 ⇒ bad ≤ 28X ≥ X，比真值差 80 倍，连「存在一个非坏窗」都推不出；任何正密度弱化均不可（需 7 ≤ ε/4）。\n3) 原理性封堵（agent 复核）：逐项上界给不出带符号界——箱式线性优化 Σw·C 的极值在「全取最大」顶点（≈4XH²）；要相消就等价于要下界，恰为奇偶屏障所禁。Selberg Λ²/换序/Selberg–Delange/双线性均不破。\n4) J2 修正：原「δ≥7/8 ⇒ h=2 必须精确=孪生」不准。权重 (H−h) 让小 h 占比小，取 K=H/224 可把 h=2 藏进 8 倍带（X₀≳4e17）；真堵点是须对承载 ≥111/112 三角权重的位移取渐近；δ 阈值 ≥ 1−1/√112 ≈ 0.906。\n5) 最小新数学（可陈述）：命题 P：Σ_{t=X}^{2X−1}(S_t−H)² ≤ X·H²/16，H=(logX)^1.5，等价于三角加权二元相关相对 XH² 精度 ≤6.4%。P 弱于 HL/孪生，但不被 BV 蕴含。"
+    },
+    {
+      "id": "S33",
+      "title": "平台盘点：发现已有解析数论形式化库（覆盖我们全部基建）",
+      "status": "done",
+      "note": "2026-12-12 12:2x 盘点 goldbach.tech：\n1) 规模：goldbach desk 6546 题，已证 5177（79%），open 495；assignments working=659 / submitted=40。\n2) 分值≠难度：ℤ/2ℤ 数两个单位的平凡引理值 2193pt，而 Faltings(Mordell) 只值 916pt、Maynard 1198pt、Fouvry–Iwaniec 699pt、Helfgott 弱哥德巴赫 255pt。已证最高价 2359pt（Li–Liu 谱核恒等式）。我们题 2322pt，紧贴这条线。\n3) hard_flag 33 条（上次 26，+7），**全部 pending_review，零批准** ⇒ 我们的 #13/#14 的 +15 分拿不到。\n4) ★ 决定项：公开仓库 goldbach-proofs 已 55679 个 .lean，并**迁移了 lixiang90/AnalyticNumberTheory-Lean（1126 文件）**，覆盖 PrimeDistribution 229 / AnalyticTools 171 / RiemannZeta 166 / SieveMethods 110 / DirichletLFunctions 104 / ExponentialSums 87 / AdditiveNumberTheory 70 / DirichletSeries 66。\n5) 与我们工作直接对应的现成件（均已在仓库、无 sorry）：`SieveMethods/WeightedFareySieve.weighted_farey_large_sieve`（加权 Farey 大筛，强于我们的 row_weighted_trivial）、`WeightedLargeSieve`、`WeightedPeriodicHilbert`、`SelbergSieve`/`SelbergSharpInterval`、`PrimePairSelberg.primePairCount_selberg`、`PrimePairUpperBound.primePair_eight_of_error`、`PrimePairMainTerm.primePair_selberg_mainTerm`、`PrimePairUpperBound.primePairCount_neg_two`（=Selberg 孪生素数计数）、`primePairCount_at_shift N N = goldbachRepCount N`；`KcDeviationExceptionSqrtLog/Support/GallagherCore.gallagher_L2_interval`（839 行，**Gallagher L² 短区间不等式**，无 sorry）；`Gallagher1967BdhVarianceBAPlus1`（BDH 方差，引 BarbanDavenportHalberstam1966）；Brun–Titchmarsh 全套 / Buchstab / Halasz–Montgomery。\n6) 结论：我们的 L1/L2/L3/b1/b2（约 1500 行）与库内容重叠，属重复劳动；B 步的两个解析输入（素数对筛上界、奇异级数）可能已有现成实现，必须先用现成件重估可行性，而不是继续手搓。"
+    },
+    {
+      "id": "S34",
+      "title": "★ 用现成库重估 B 步：读 primePair_selberg_mainTerm 的常数能否满足 15% 精度",
+      "status": "done",
+      "note": "产出 reports/库盘点与B步判决.md。三条判决：(1) Gallagher 引理已有真证明（KcDeviationExceptionSqrtLog/Support/GallagherCore.gallagher_L2_interval，839 行无 sorry），但方向是「上界 S 的局部 L²」，B 步要「上界 T 的 L²」，相反，不能直接接；(2) 素数对筛已实现（PrimePairEight.primePair_eight / PrimePairMainTerm.primePair_selberg_mainTerm），常数 8、sieve level z²=√x/(logx)^B 与 h 无关，且 primePair_eight 依赖 squarefree_weighted_bombieri_vinogradov 3（条件性）；(3) 我们要 ε≈logX/H≈15%，8 对 1.15 差 7 倍且是「上界 vs 渐近」⇒ Selberg 奇偶屏障未解除，B 步仍是数学问题不是工程量。"
+    },
+    {
+      "id": "S35",
+      "title": "MOSS 强化：开工前资产侦察（asset_recon）",
+      "status": "done",
+      "note": "回应「任务开始前的情报搜集没找到平台已有库」这一短板。新增 skills/asset_recon.py（只读、离线、纯标准库）：扫目标仓库的 git 索引，输出文件规模/二级目录分布/关键词命中（文件名优先，未命中再扫内容）/最近提交，生成 Markdown 报告。已注册进 skills/skill_registry.json（15 个技能）。AGENTS.md §2 改为「三级复用」：内部（moss_delegations/moss_handoff/core.memory/skills）→ 目标项目自有代码库（asset_recon，命中非零先读再写）→ 本机生态（ecosystem_manifest）；并新增第 4 条：外部平台任务必须先读 discussions/issues/最近 PR。新增 tests/test_asset_recon.py（9 用例，含负样本）。verify.sh 全绿：285 用例（原 276 + 9），文档计数已同步 4 处。实测扫 goldbach-proofs：53,155 个 .lean，LargeSieve 942 / Selberg 462 / PrimePair 86 / Farey 83 / Gallagher 16。"
+    },
+    {
+      "id": "S36",
+      "title": "S32 数值闸门（probe_s32.py）",
+      "status": "done",
+      "note": "lead-scratch/probe_s32.py（筛到 3e6，X=1e5/5e5/1e6）。六组实测：\n1) 坏窗占比 bad/X = 0.0587/0.0548/0.0474（比 0.25 门槛好 5 倍），其中 deep(2S<H/2) 仅 0.0022–0.0031、mid(H/2≤2S<3H/4) 0.010–0.014、shallow(3H/4≤2S<H) 0.035–0.042 ⇒ 坏窗 74% 是浅亏。\n2) 一阶矩精确：∑S_t/(XH) = 0.99864/0.99834/1.00010 ⇒ ∑2S_t 不需要筛法。\n3) 非对角项真实值 /(XH²/2) = 1.0797/1.0839/1.0883（不是 1.00，高 8%）；8 倍上界给 8.0000。\n4) ★ 关键新事实：Vc_real/(XH²) = 0.0826/0.0873/0.0881 ⇒ Chebyshev(16式) 给 bad ≤ 0.330/0.349/0.352 X，**即使 B 完美成立也 > X/4**（16 式不闭合，与 agent-Konst 的「16 式即使 C 取真值也不足」一致）；改 12 式后为 0.26X，仍差 4%，闭合点推到 X≈1e22 量级。\n5) 8 倍上界代入：Vc ≤ 7XH² ⇒ bad ≤ 28.0X > X，**完全无信息**，比真值差 80 倍。\n6) 坏窗空间结构：runs 467/1738/3093，mean_run 12.6/15.8/15.3，max_run 113–218 ⇒ 坏窗成簇但簇不长，无明显的少数极端事件集中（不足以靠「局部化」绕开）。\n⇒ 判决：8 倍上界无法闭合，75% 弱化救不回来；且 C 步本身需用 12 式。"
+    },
+    {
+      "id": "S37",
+      "title": "校正两份交接文件（总纲 / 最终结论与发布反馈）",
+      "status": "done",
+      "note": "总纲：时间戳改 12:52；分值 1997→2322（已涨价）；§4 的「Selberg 给 2×」改为「仓库实测 8×」（primePair_eight + 依赖 squarefree_weighted_bombieri_vinogradov 3）；§5 的「明天开工第一件事=闸门0」替换为 S32 完整结果（数值表 + 纸面复核 + J2 修正 + 命题 P）。\n最终结论与发布反馈：§2 原文「没有活跃 lease」与事实冲突（12:28 已重新 claim，beat 返回 renewed），改为「现在有 lease，release 是个决定」；§0 的「h=2 即孪生素数」按 J2 修正为「须对 111/112 权重取渐近」；证据链补 4 条（#8–#12：28X、坏窗实测、一阶矩白送、非对角 1.08、16 式即使真值也不足）。"
+    },
+    {
+      "id": "S38",
+      "title": "库检索：无更强件（8 倍是孤岛）",
+      "status": "done",
+      "note": "reports/agent-库检索.md。结论：**没有比 8 倍更强的现成件**。\n1) P1 零命中。同族三条全是 8：primePair_eight / twinPrime_eight / goldbachRepCount_eight（PrimePairEight.lean:19/28/40）。其他上界更差：brun_twin_primes_bound（CombinatorialSieve.lean:3486）常数 ≈20000·C_mert² 且多 (loglog)²；selberg_goldbach_upper_bound（SelbergSieve.lean:3858）C=max(1200,2log²1024)；selbergTwinCount（:2884）常数不显式。primePairCount 全库仅 11 文件引用，PrimePairEight 只被 3 处 import ⇒ 8 倍是孤岛，无下游改进。\n2) 接口绑死：primePair_eight_of_error（PrimePairUpperBound.lean:19）把 8 与「K x/log³x 的 progression 误差预算」写死（证明里 h8 : K+3 ≤ 8*S*b*m），只能调 B，不能调 8。\n3) P2 零命中：没有任何 Σ_h(H−h)T_h / 窗口 Λ 平方和的直接估计。\n4) P3 有平均型，但平均对象是**乘子 a / 素数 r，不是平移 h**。唯一干净无条件件：KcDeviationSingularSeriesSquareAverage(:705)：Σ_{r∈(Y,2Y] prime} 𝔖(M+2νr^d)² ≤ C∫_Y^{2Y}dz/log z（对我们 Gate C 可能有用的奇异级数平方平均）。通用工具：gallagher_large_sieve(LargeSieve.lean:839)、renyi_prime_variance_large_sieve(:3933)、gallagher_L2_interval(GallagherCore.lean:554)。\n5) P4：奇偶屏障只有文字 + Conjectures/Cuts 的假设组合（二因子 ≤11/20、四因子 ≤1/20），无定量改进。"
+    },
+    {
+      "id": "S39",
+      "title": "★ 发现空洞为真的 proved 定理（平台 proved 不保证内容）",
+      "status": "done",
+      "note": "**重大发现：仓库里存在「空洞为真」的 proved 定理**（lead 亲自 git show 核实）。\n1) 机制：private lemma analytic_bump_impossible 证「解析且 |x|>1 处为 0、|x|≤1/2 处为 1 的 Φ 不存在」（正确：解析函数在一处为 0 则恒为 0，与 Φ0=1 矛盾）。\n2) 然后定理 `KcDeviationWindowPairSieveUpper` / `KcDeviationShortShiftsWindow` 的**假设里同时要求**Φ 解析、支撑在 [-1,1]、且在 [-1/2,1/2] 上恒为 1 ⇒ 假设不可满足 ⇒ 证明体是 `exact False.elim (analytic_bump_impossible Φ hcd hzero hone)` ⇒ **空洞为真**。\n3) 后果：表面上它们给出 `≤ 100·S n·W` 的窗口上界，实际**零内容**。若不知情会误以为有现成窗口估计。\n4) 更广的推论：平台的 proved 标记**不保证内容非空洞**（内核只要求接受）。因此任何「仓库已有 X」的断言，必须额外检查：(a) 假设是否可满足；(b) 证明是否 False.elim/absurd 型。\n5) 待办：把「空洞检测」加入 asset_recon（扫 False.elim / absurd / 明显不可满足的假设组合），或至少在流程里加人工核对项。"
+    },
+    {
+      "id": "S40",
+      "title": "待办：asset_recon 增加「空洞证明检测」",
+      "status": "pending",
+      "note": "扫 .lean 文件中 `False.elim`、`absurd`、`exact absurd` 等模式，以及「假设不可满足」的典型信号（如同时要求解析/紧支撑/在某区间恒为 1），输出可疑清单。目的：引用仓库定理前先排除空洞。\n验收：对 KcDeviationWindowPairSieveUpper / KcDeviationShortShiftsWindow 必须报出；对正常定理不得误报。"
+    },
+    {
+      "id": "S41",
+      "title": "情报侦察：第三方判死 + 定量屏障 + 75% 弱化确为空白",
+      "status": "done",
+      "note": "reports/agent-情报.md（只读侦察，含原文与抓取脚本 lead-scratch/intel/）。五条关键：\n1) **本题目已有第三方可行性判定**：#8819（NikoDi2000, 2026-12-08, 0 回复）——「命题为真（X=1e4..1e7 坏集 2.5%–7%），但用当前已验证模块差一个 log，拼不出来」。三条卡点与我们独立结论一一对应：KcDeviationGridMeanSquare 是 (log)² 差 √L；单 log 绝对窗二阶矩只在未关闭的 cut 且是相对窗 (δy) 非绝对窗 H；SelbergSharpLargeSieve 常数 ≥2 只能给 Var ≥ (C−1)H²。该题历史 6 claim / 5 release / 0 accepted。\n2) **定量奇偶屏障**：#9668（owt22）——即便完整 EH（θ=1−ε），取奇偶极值权 w_even=1+λ（P₁=B₃=0、B₂/B₄ 翻倍、Type I 分布不变），占比地板 98.52% ⇒ 任何纯筛/Type I 的相对节省 ≤1.5%；我们要 15%，差 ~10 倍。#8160（hmwb1）+ FI 1998：2 倍是结构性的，不是分布水平不够。\n3) #7134 第 73 楼「hbad 5 条路线全部穷尽」：L1 parity 阻断且不带 log 的字面版为假（统一界 ⇒ E≤CN，而 PNT 给 E≥cNlogN）；M2 全局四阶矩数值稳但需真实 f₁ 的符号相消、一般 f 有严格反例；Weak-Off 数值不成立。原话「现有全部工具（GRH/sieve/正性/Parseval/Euler 积）都不够」。\n4) 外部台账 F-SN-074（UNPROVED）：「Selberg variance 单独不能定位」，killed-by random-clump construction；open 项正是 `short-shift Fejér pair bound C(H) < 2 − L/H − ε`。F-K3-037：「Gallagher requires **moving**-window mean squares」——我们的 H 是固定绝对窗，正是它不适用的原因。\n5) **第 4 问明确答案：没有**前人试过「起点集多数（75%）弱化」。最接近的 #6941 缩窗 H/4 被纯奇偶计数证伪；#5518 是拆预算不是拆起点集。但 #9668 说明弱化只改变「需要多少起点合格」，不改变算术。\n6) Maier 题（已 proved, 65 分）不能用：PR #9274 证明体第一行吃 GRH+RH，结论是 ∃x 存在性振荡、δ 只 ∃、无比例内容；我们 H=(logX)^1.5 正是其 λ=1.5 档，但不能排除坏窗 >25%。"
+    },
+    {
+      "id": "S42",
+      "title": "执行 release + 发布诊断（收口）",
+      "status": "done",
+      "note": "按决策执行 A（release）+ C（发诊断），B（Gate A）暂缓。\n1) `release missing_lemma` 成功：`Unfinished assignment returned to the desk.` 并自动删除 stub lean/Conjectures/Goldbach/PolylogPrimeWindowMajority.lean，worktree 可重新认领。后台心跳已停（lease 已交回）。\n2) 诊断贴在 #8819（NikoDi2000 的可行性判定）下：https://github.com/CGandGameEngineLearner/goldbach-proofs/discussions/8819#discussioncomment-20333576\n   内容：三组定量（坏窗 4.7–5.9%、Vc/(XH²)=0.083–0.088、一阶矩白送、非对角 1.080–1.088）、12 式收口（16 式即使真值也不闭合，Cv=0.627→X₀≈1.5e8）、纯筛 1.5% 屏障（#9668）、两个误判点（不是缺 Gallagher / gallagher_L2_interval 方向相反）、两条 False.elim 空洞定理警告。\n3) **运维坑（重要）**：goldbach_cli/config.py 默认站点已改为 https://www.movan.tech/goldbach，但站点证书仍是 goldbach.tech 的（Hostname mismatch）⇒ 必须 `export GOLDBACH_SITE=https://www.goldbach.tech`。曾误判为「站点挂了」，实际是默认域名与证书不匹配；**不要**关证书校验。"
+    },
+    {
+      "id": "S43",
+      "title": "★ Gate A：矩恒等式形式化（离线，条件化定理）",
+      "status": "in_progress",
+      "note": "【重启 2026-12-12 13:13】题目已 release，本步转为**离线形式化**（不占 lease、不提交平台）。\n目标：把 Vc 的矩恒等式写成可直接形式化的定理，产出「条件化定理」——只要哪天 C(H) < 2 − L/H − ε 被证出，接线即刻完成。\n恒等式（待精确定稿）：Vc = Σ_{t=X}^{2X−1}(S_t − H)² = Σ_t S_t² − 2H·Σ_t S_t + X·H²，\n其中 Σ_t S_t² = Σ_{h} w_h · T_h 需带 t 范围 [X,2X) 的**边界修正**（n,m 落在 [X+1, 2X−1+H]）。\n预估边界项 = O(H² log²X)，主项 = X·H·logX，比值 H·logX/X → 0，**可吸收**（需数值确认）。\n另需：a_n = Λ(n) − 1 吸收素数幂误差（每窗 ≤ 2logX·loglogX）。\n交付：单文件 Lean（无 import 之外依赖），exit 0 / 0 sorry / 3 标准公理。\n【lead 独立预验证 13:20，脚本 lead-scratch/probe_gateA_check.py】三项硬结果：\n① 换序计数闭式**完全正确**：C(n,m) = max(0, min(2X-1,n-1,m-1) − max(X,n-H,m-H) + 1)；四个 X（400/1000×3）全对遍历，0 错。\n② ★ **C(n,m) ≤ (H−|n−m|)_+ 零违例**（所有测试 X）。⇒ Gate A **不需要「边界修正项」**——直接用一个纯算术不等式即可，方向正是 Vc 上界所需。上界只松 0.60%（X=1e5）、0.93%（5e4）、2.49%（1e4）。\n③ 恒等式 Vc = ΣS² − 2H·ΣS + X·H² **代数精确**（1e-15 级）；用 C 闭式反推 ΣS² 与直接算一致到 1e-14。\n关键量化：Vc/(XH²) = 0.0824（X=1e5），而门槛 16 式 = 0.0625（超 31%）、12 式 = 0.0833（**刚好卡边**）。\n⇒ 独立印证「16 式永不闭合、12 式在大 X 闭合」。\n【lead 编译验证 13:3x】GateA_step1.lean（winSum + Vc_identity，42 行）**编译 exit 0**（52s）。证明路径（无需换序，与 agent-Mathlib §5.1 一致）：sum_congr(逐项 ring) → sum_add_distrib/sum_sub_distrib → sum_const + hcard(Nat.card_Ico; omega) + ←mul_sum → simp[nsmul_eq_mul]。坑：最后一步 simp 已解完全部目标，多加 ring 会报 'No goals to be solved'（已删）。\n【lead 编译验证 13:35】GateA_step2.lean（coverCount 定义 + sum_winSum_swap 换序引理）**编译 exit 0**（57s）。用 Finset.sum_comm'（带 membership iff），hmem 的 → 方向需 `change t ∈ Ico ...` + `rw [mem_Ico]/[mem_Ioc]` 展开 let-bound s/big（change 到裸命题会因 mem_* 是 theorem 而非 definitional 失败）。∑ filter 常数用 sum_const + nsmul_eq_mul + mul_comm。\n【lead 编译验证 15:14】Gate A 三块底座全部编译 exit 0：\n  GateA_step1.lean: winSum + Vc_identity (I0 纯代数展开)；\n  GateA_step2.lean: coverCount + sum_winSum_swap (Finset.sum_comm' 换序)；\n  GateA_step3.lean: coverCount2_set/eq/le (二阶覆盖计数闭式 + 三角权上界 c≤H−|n−m|，假设 1≤X & H≤X)。\n踩坑记录：omega 不理解 Nat 的 max/min 嵌套与减法饱和 → 必须 by_cases 分支 + 显式 hX:1≤X（agent-GateA.md §7 已警告，我 step3 初稿漏掉导致反复失败）；Nat.sub_le_iff_le_add 此版本无参数。\n剩余：把三块拼成 sum_sq_decomp (I1) 与 sum_sq_le_main (I2)——需按 |n−m|=h 重分组（因子 2）。\n【15:2x 诚实记录】GateA_step4a.lean（L1 sum_sq_expand2 双层换序）**未编译通过**，多轮尝试后仍有 5 个 error：sum_comm' 推断的 s' 是嵌套 filter，而目标写成了合取 filter（Finset.filter_filter 的方向）；let-bound 变量导致 change 失配；末尾 card·a 与 a·card 的乘法序需 ring。方案在 agent-GateA-step4.md L1 完整给出，但其中 Finset.filter_filter / pow_two 等标【待核实】，实测确实需要调整。→ 下次开工第一件事：按「全程无 let + hmem2 右侧用嵌套 filter + 末尾 ring」修 step4a，或改用 agent 报告里的粗版 sum_sq_le_main_coarse 先编译通过作为里程碑。\n【15:5x 诚实记录 · step4b 也未过】按 ProbeC (1b) 的 if 指示函数 + Finset.sum_comm 路线写了 GateA_step4b.lean（274 行，接 GateA_base），多轮编译后仍剩 2–3 个 error，全部集中在 hpoint 第二步的两层 if/filter 归约（sum_filter 方向、if 分支合取展开）。方向本身正确（三路 agent 独立确认），卡的是纯 Lean 语法细节。→ 下次：hpoint 第二步改为「逐点 sum_congr + if_pos/if_neg 显式指定合取」或干脆回到 ProbeA 的闭式 Ico + sum_comm' 版本（agent-probeA.md §2 完整代码），那条路线的 hmem 用 step3 已验证的 max/min + omega 模式，语法风险更低。"
+    },
+    {
+      "id": "S44",
+      "title": "toolkit 合并完成：MossLargeSieve.lean（2094 行，编译通过）",
+      "status": "done",
+      "note": "【13:3x】agent-2 写了 436 行脚本但走「统一 namespace+21 改名」高风险路线且 429 额度耗尽失败；lead 改用极简方案：保留 8 个原 namespace（GoldbachLS/L3/L3Schur/B1/B1a/B2/GoldbachEndgame），只需删 8 行 import + 1 行重复 e（L3_attempt 与 L3_geom 共用 namespace L3，定义体逐字相同）。脚本 lead-scratch/build_toolkit_simple.py（幂等，自检：单 import/无重复定义/无禁用符号/namespace 配对）。\n产物 leancheck/MossLargeSieve.lean（2094 行）：**lean 编译 exit 0**（66s，仅 2 条无害 warning：push_neg deprecated / hd 未引用）。\n独立公理复核 #print axioms 12 条主定理（sum_e_orth/parseval_mod/farey_sep_Q/farey_intervals_disjoint/geom_sum_bound/row_weighted_trivial/sum_setIntegral_le_of_disjoint/b1a/farey_sep/farey_b1/integral_normSq_poly/bad_card_le_quarter）**全部仅 propext/Classical.choice/Quot.sound**。\n备份：backup-20261212-131758/（8 文件 2054 行，md5 一致）。"
+    },
+    {
+      "id": "S45",
+      "title": "Mathlib 预检完成（agent-Mathlib.md，引理全 grep 核实）",
+      "status": "done",
+      "note": "报告 D:/goldbach-work/reports/agent-Mathlib.md。核心：Gate A 字面恒等式不需换序，只需 sub_sq + 分配律 + 常数和=基数。\n关键引理：Finset.sum_comm'(Sigma.lean:104 带 membership iff 的换序)、Nat.card_Icc(Order/Interval/Finset/Nat.lean:86 @[simp])、natCast_card_filter(Ring/Finset.lean:43 把 ℕ 计数搬进 ℝ 的最优通道，绕开 cast_sub 坑)、sub_sq(根命名空间)、Finset.card_filter(Piecewise.lean:277)。\n三个坑：① Finset.Icc_inter_Icc 不存在（只有 Set 版），手写 ext+simp+omega；② 所有 Finset.sum_* 是 @[to_additive] 从 prod_* 生成，grep sum_ 会误判不存在，要 grep prod_；③ Nat 减法引理在 Lean 核心 Init/Data/Nat，Mathlib/ 下 grep 不到。\nΛ 判决：参数化 f:ℕ→ℝ 主体 + Λ 一行 corollary（vonMangoldt_eq_zero_iff/vonMangoldt_nonneg 现成）。推荐陈述用 Icc X (2X−1)，需 hX:1≤X（X=0 时退化）。"
+    },
+    {
+      "id": "S46",
+      "title": "step4 方案 + 条件化定理陈述（两路子 agent）",
+      "status": "done",
+      "note": "【15:2x】两路并行完成，均禁编译。\n① agent-GateA-step4.md（6 引理方案）：L1 sum_sq_expand2 → L2 sum_sq_le_weighted（exact_mod_cast + mul_le_mul_of_nonneg_left，右端必须写 ((H−(max−min):ℕ):ℝ)）→ L3 h_sum_to_up（唯一 Finset.sum_nbij' 双射）→ L4 big_filter_add_eq_Icc → L5 h_sum_eq_T → L6 regroup_weighted（三歧性拆对角/n<m/m<n，后两段各等 U，U+U=2U）→ 主定理。\n★ 强转歧义警告：(H−h:ℝ) 会推成 (H:ℝ)−(h:ℝ) 而非 ((H−h:ℕ):ℝ)，主定理陈述应改显式 cast 版。\n粗版退路 sum_sq_le_main_coarse（只到双层和）不可直接用于 Gate B（H·(ΣΛ)² 比目标大 X/H）。\n② probe_gateA_final.py + agent-GateA-conditional.md：RHS/LHS = 1.00357/1.00046/1.00005（X=1e4/1e5/1e6，≥1 且→1）；因子 2 不可省（漏掉得 0.4867 vs 正确 1.0117）。主定理是 Vc ≤ H·T0+2Σ(H−h)T_h−2HΣS+XH²（组合无条件），不是 Vc ≤ XHlogX。输入 A = 短位移 HL/Fejér pair bound（F-SN-074 公开问题），输入 B = Σ𝔖=h−c·logh+O(1)。\n③ ★ 重要修正：δ=0.15 时 12 式 bad/X = 0.459/0.469/0.478，16 式 0.839/0.884/0.916，全部 >0.25。12 式 δ_crit = +0.00704/+0.00049/−0.00488（X=1e4/1e5/1e6）⇒ **bad≤X/4 的渐近容忍只有 ≈1/12，不是 15%**；X=1e6 时 5% 误差就失效。总纲里的「需 15%」是 C_v≈1 门槛，不是 bad≤X/4 门槛，两者别混。\n④ 独立复核：Def/main −4.56e−4/−4.92e−5 与 gateA §3.3 逐位一致（两条独立路径），无需修正。"
+    },
+    {
+      "id": "S47",
+      "title": "GateA_base 合并底座（step1+2+3 单文件）",
+      "status": "done",
+      "note": "leancheck/GateA_base.lean（167 行）：把三个已编译文件去重拼成单文件，9 个定义/定理（winSum/Vc_identity/coverCount/sum_winSum_swap/coverCount2/set/eq/le/sub_le_of_sub_le）。**lean 编译 exit 0**（38s）。这是独立于 step4 成败的可交付资产。"
+    }
+  ],
+  "events": [
+    {
+      "type": "created",
+      "at": "2026-12-11T13:00:04+00:00",
+      "note": "由三路复核 + 假题追查后选定：题库内唯一已知「数学可证、只是形式化成本高」的题"
+    },
+    {
+      "type": "analysis",
+      "at": "2026-12-11T13:05:00+00:00",
+      "note": "DeepSeek 单侧矩路线分析 + 自检发现 BT 上界不足；(b)+(c) 组合亦不可行"
+    },
+    {
+      "type": "route_change",
+      "at": "2026-12-11T13:12:00+00:00",
+      "note": "改走素数间隙二阶矩路线；新增关键引理 gap_second_moment + bad_implies_large_gap"
+    },
+    {
+      "type": "artifact",
+      "at": "2026-12-11T13:20:00+00:00",
+      "note": "PolySkeletonB.lean 编译通过（4 洞）；PolySkeleton.lean 编译通过（6 洞，coverCount_eq_H 已证）"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-11T13:25:00+00:00",
+      "note": "S3 agent 推翻 sum_sq_upper 原陈述（漏减均值）；居中版才是正确形式"
+    },
+    {
+      "type": "verdict",
+      "at": "2026-12-11T13:30:00+00:00",
+      "note": "路线 B 判定不可行：需 Gallagher(X logX) → 需 large sieve → Mathlib 无；初等界 x^1.525 不够"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-11T13:40:00+00:00",
+      "note": "large sieve 脚手架编译通过；L1 核心 term 等式证通；修正 ℤ 除法语义 bug"
+    },
+    {
+      "type": "verify",
+      "at": "2026-12-11T13:49:34",
+      "note": "endgame.lean 独立复验 exit=0；居中矩抵消结构量化；派 2 路 agent 攻 L1/L2 与 L3"
+    },
+    {
+      "type": "verify",
+      "at": "2026-12-11T14:12:52+00:00",
+      "note": "四块基础设施落地（L1/L2/Farey分离/几何界），全部独立复编译 + #print axioms 核验；路线改 II"
+    },
+    {
+      "type": "platform",
+      "at": "2026-12-11T14:21:01+00:00",
+      "note": "报备成功 lease=26050；心跳启动；外部 flag #13 与我们诊断一致；确立「C 必须绝对」约束"
+    },
+    {
+      "type": "route_closed",
+      "at": "2026-12-11T14:37:20+00:00",
+      "note": "Schur 路线证伪（Θ(Q²lnQ)）；改走 Hilbert 二次型或 Gallagher 积分"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-11T14:42:34+00:00",
+      "note": "撤回「二次型循环」误判；Farey–Hilbert 成立，唯一缺口是 Hilbert 不等式本身"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-11T14:56:14+00:00",
+      "note": "(b2) 核心积分 integral_e_int 证通（零 warning）；确认 (b) 路线无根本障碍"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-11T15:14:48+00:00",
+      "note": "(b2) 主定理 integral_mul_conj_self 证通（零 warning，三条标准公理）"
+    },
+    {
+      "type": "plan",
+      "at": "2026-12-11T15:30:09+00:00",
+      "note": "实值收口与 b1 并行派 agent；主文件保持全绿"
+    },
+    {
+      "type": "housekeeping",
+      "at": "2026-12-11T15:38:34+00:00",
+      "note": "校准 5 处过期步骤状态；黑板现有 21 步、16 事件"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-11T15:45:18+00:00",
+      "note": "(b2) 全部完成：integral_normSq_poly 证通（零 warning，三条标准公理）"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-11T15:51:38+00:00",
+      "note": "b1 内核证通（4 条引理，零 warning，三条标准公理）；agent 纠正任务书「任意 f」的说法"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-11T16:27:19+00:00",
+      "note": "b1 收口：右锚定区间版 farey_b1 证通（B1a.lean，298 行，0 sorry，3 标准公理）。设计改动取消了原计划的「Farey Finset 构造 + α=0 周期折叠」两项接线工作。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-11T16:27:19+00:00",
+      "note": "b3 的误差项陈述有误：简报的 (πN/Q²)²(∑|a|)² 形态在 15/18 个测试配置下不成立；正确形态为加权 ℓ²（8π²·d·∑n²|a_n|²）。局部化不等式本身成立。"
+    },
+    {
+      "type": "decision",
+      "at": "2026-12-11T16:27:19+00:00",
+      "note": "C 步常数 16 → 12（endgame 的 Chebyshev 换成对中心求极值），是「只用均值+二阶矩」下的最优，8 不可达。需 A 步把 s≥H/2 换成 s≥(1−ε)H。"
+    },
+    {
+      "type": "refutation",
+      "at": "2026-12-11T16:27:19+00:00",
+      "note": "B（居中二阶矩 ≤ C·X·H·logX）判定为假命题：Var ≍ 1.34·X·H²（六档 X 恒定），超目标 1.34·H/logX → ∞。三次外部判断（v1「疑假」/ v2「原则上可证、2–6 人月」/ lead「未知」）全部落空，只有直接测量正确。"
+    },
+    {
+      "type": "decision",
+      "at": "2026-12-11T16:27:19+00:00",
+      "note": "止损：停止 B/b3/Gallagher 组装，不提交；保留 8 个已验证 Lean 文件作为可复用 large sieve 组件，转场 refute-scan 中 reductions:true 的候选。"
+    },
+    {
+      "type": "retraction",
+      "at": "2026-12-11T16:30:14+00:00",
+      "note": "撤回 00:27 的 refutation：B 未被推翻。两处独立错误——(a) 方差用了 ∑(2S−H)²（均值项，非涨落），(b) 奇异级数多除一个 (1−1/(p−1)²)，得 1.19h 假常数。由用户复算 probe_var_check.py 首先发现 (a)，lead 自查发现 (b)。"
+    },
+    {
+      "type": "decision",
+      "at": "2026-12-11T16:30:14+00:00",
+      "note": "止损依据（B 为假）不成立 ⇒ 止损决定一并撤销。当前状态回到「B 可证、成本 2–6 人月」，是否继续由用户决定。"
+    },
+    {
+      "type": "handoff",
+      "at": "2026-12-11T16:35:03+00:00",
+      "note": "整合完毕：reports/总纲.md 为唯一入口。B 已确认为可证，剩两个解析输入（T(h) 上界、𝔖 均值）。明天开工第一件事 = S28（闸门 0），半天内可判定整条路是否可行。"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-11T16:37:45+00:00",
+      "note": "更正证据链：hard_flag #13（理由「缺Gallagher大筛引理」）由本工作区用户 @lhzb2049 自己挂的，不是第三方独立佐证。此前把它当作「外部确认我们诊断」属循环证据，已在结论中剔除。→ 本题在平台上目前零第三方痕迹（唯一 claim/report/flag 均为本方）。"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-12T04:02:25+00:00",
+      "note": "闸门 0 完成：δ=1（R(H)=Θ(HlogH)，常数 −0.512），闭式 Vc≈XH(logX−2c·logH−1) 与六档实测 2% 内吻合；恒等式补上因子 2；Gate B 需 15% 精度的二元相关（奇偶屏障卡在这里），Selberg 筛不够。"
+    },
+    {
+      "type": "decision",
+      "at": "2026-12-12T04:04:06+00:00",
+      "note": "闸门 0 后重排计划：δ=1 且 C→1（B 数值成立）；但 Gate B 实为二元相关/HL 对偶（h=2 即孪生素数），无条件阈值 (logx)^{2+ε}，我们在下方 ⇒ 需 EH 型。降级 Gate C、阻塞 Gate B，当前唯一真问题改为 S32（75% 弱化能否降到 BV 水平）。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:18:08+00:00",
+      "note": "平台公开仓库 goldbach-proofs 已含 55679 个 .lean，迁移了 lixiang90/AnalyticNumberTheory-Lean（1126 文件），覆盖加权 Farey 大筛 / Selberg 筛 / 素数对筛（上界+主项+奇异因子）/ Gallagher L² 短区间不等式 / BDH 方差 / Brun–Titchmarsh / Buchstab / Halasz–Montgomery。我们手写的 L1/L2/L3/b1/b2 与之重叠。"
+    },
+    {
+      "type": "decision",
+      "at": "2026-12-12T04:18:08+00:00",
+      "note": "战略调整：暂停「从零写 Lean」，先做 S34（读现成库，判断 B 步能否直接接线）。理由：库里 gallagher_L2_interval 与 PrimePairSelberg/MainTerm 正是我们缺的两块，重复实现是浪费。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:18:08+00:00",
+      "note": "平台机制观察：hard_flag 33 条全部 pending_review、零批准；分值≠难度（平凡 ℤ/2ℤ 引理 2193pt vs Faltings 916pt）；40 条 submitted 含 Faltings/Maynard/Fouvry–Iwaniec/Heath-Brown 等经典定理形式化 ⇒ 平台主流得分模式是「形式化有证明的经典定理」，开放问题类（33 条 hard_flag）零成功。我们 2322pt 题属后者。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:32:50+00:00",
+      "note": "S34 判决：仓库已有 Gallagher L²（真证明）与素数对筛（8 倍上界、条件性 BV），但两者都不能闭合 B 步：Gallagher 方向相反（上界 S 不是上界 T），素数对筛 8 倍 vs 需 1.15（差 7 倍，上界 vs 渐近）。Selberg 奇偶屏障确认未解除。"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-12T04:32:50+00:00",
+      "note": "修正既有诊断：hard_flag #13 说的「缺 Gallagher 大筛引理」不准确——Gallagher L² 已有形式化。真实缺口是「h ≤ (logX)^{1.5} 的 Hardy–Littlewood 型加权二元相关渐近」。"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-12T04:32:50+00:00",
+      "note": "MOSS 强化落地：新增 asset_recon 技能（开工前扫目标仓库已有实现）+ AGENTS.md §2 三级复用 + 第 4 条外部战场情报（discussions/issues/PR 必读）。verify.sh 285 用例全绿。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:37:50+00:00",
+      "note": "S32 数值：坏窗实测 0.047–0.059X（远优于 0.25），但 Chebyshev(16式) 用真值 Vc 也给 0.33–0.35X，**即使 B 完全成立也不闭合**。需改 12 式并把 X₀ 推到 ~1e22。8 倍上界给 28X，比真值差 80 倍，彻底无用。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:37:50+00:00",
+      "note": "非对角项真实值比 XH²/2 高 8%（1.080–1.088），不是精确 1.00；这一点会轻微抬高 C（Vc/XHlogX 从 0.6 升到 ~0.65），但不改变结论。"
+    },
+    {
+      "type": "decision",
+      "at": "2026-12-12T04:37:50+00:00",
+      "note": "S32 的答案（数值侧）：75% 弱化不能吸收 8 倍误差。理由不是常数余量不足，而是 8 倍污染 XH² 级别、门槛是 XH²/16，差 112 倍；且一阶矩已精确，问题全在二阶。待 agent-S32 纸面复核确认。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:38:44+00:00",
+      "note": "12 式闭合点已算准：bad ≤ X·A/(A+β²)，A=Vc/X、β=H/2（A 步给 ∑2S ≥ XH）⇒ 条件 3A ≤ β² ⇒ 12·Cv·logX ≤ H。解方程 L=(12Cv)²·(ln2)³：Cv=0.60→X₀=3.1e7；0.627→1.5e8；0.65→6.3e8；0.70→1.6e10。即：**若 B 成立（Cv 为绝对常数），命题在 X≥1.5e8 就闭合**。16 式对应 16Cv，全局不闭合。"
+    },
+    {
+      "type": "judgement",
+      "at": "2026-12-12T04:44:33+00:00",
+      "note": "S32 判决：75% 弱化救不回来。8 倍上界给 bad≤28X≥X，比真值差 80 倍；任何正密度弱化都需要 7≤ε/4，不成立。缺的是命题 P（三角加权二元相关相对 XH² 精度 6.4%），P 弱于 HL/孪生但不被 BV 蕴含 ⇒ 公开问题，非形式化缺口。"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-12T04:44:33+00:00",
+      "note": "J2 措辞修正（agent-S32-复核）：不是「h=2 必须精确所以=孪生素数」，而是「必须对承载 111/112 三角权重的位移取渐近」。h=2 本身可通过截断 K=H/224 藏进 8 倍带，代价 X₀≳4e17。"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-12T04:44:33+00:00",
+      "note": "两份交接文件已校正：最终结论与发布反馈.md 原写「没有活跃 lease」与事实冲突（12:28 已重新 claim）；总纲的分值（1997→2322）与「Selberg 给 2×」（实为仓库 8×）已改。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:45:21+00:00",
+      "note": "仓库无任何优于 8× 的素数对上界；8 倍是孤岛（PrimePairEight 仅被 3 处 import）；且 primePair_eight_of_error 把 8 与误差预算绑死，只能调 B 不能调 8。P2（加权和/窗口 Λ²）零命中。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:45:21+00:00",
+      "note": "★ 仓库存在空洞为真的 proved 定理：KcDeviationWindowPairSieveUpper / KcDeviationShortShiftsWindow 用 False.elim (analytic_bump_impossible ...) 收尾，假设（Φ 解析 + 紧支撑 + 在 [-1/2,1/2] 恒为 1）不可满足。表面给 ≤100·S·W 的窗口上界，实际零内容。⇒ 平台 proved 不保证内容非空洞，引用前必须核查。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:48:16+00:00",
+      "note": "★ 本题目已有第三方独立可行性判定：#8819（NikoDi2000）结论与我们的完全一致——命题为真、差一个 log、现有已验证模块拼不出。该题 6 claim / 5 release / 0 accepted。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:48:16+00:00",
+      "note": "★ 定量奇偶屏障（#9668 owt22）：即便完整 EH(θ=1−ε)，奇偶极值权下占比地板 98.52%，纯筛/Type I 相对节省 ≤1.5%，我们要 15% ⇒ **不是换更强分布定理能救，而是纯筛原理封死**。S32 kill criteria 触发。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:48:16+00:00",
+      "note": "75% 起点集弱化确为空白（前人未试），但 #9668 表明弱化只改变「需要多少起点合格」、不改变算术；唯一真出路是引入带符号结构（台账 F-SN-074 的 open 项 C(H) < 2 − L/H − ε），本仓缺。"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-12T04:48:16+00:00",
+      "note": "修正对 Gallagher 的引用方式：台账 F-K3-037 指出「Gallagher requires **moving**-window mean squares」，我们的 H 是固定绝对窗，这是 gallagher_L2_interval 不能直接接 B 的第二重理由（除方向相反外）。"
+    },
+    {
+      "type": "action",
+      "at": "2026-12-12T04:58:15+00:00",
+      "note": "release missing_lemma 成功（题交回，stub 删除，worktree 可重认领）；心跳已停。"
+    },
+    {
+      "type": "action",
+      "at": "2026-12-12T04:58:15+00:00",
+      "note": "诊断已发布于 #8819 讨论区（discussioncomment-20333576），含定量、12 式收口、纯筛屏障与两条空洞定理警告。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T04:58:15+00:00",
+      "note": "运维：CLI 默认站点已改 movan.tech 但证书仍为 goldbach.tech ⇒ 需显式 GOLDBACH_SITE=https://www.goldbach.tech。此前两次「连不上」的根因是这个，不是站点故障。"
+    },
+    {
+      "type": "decision",
+      "at": "2026-12-12T05:13:40+00:00",
+      "note": "重启（离线）：按 A+B 合并方案开工——S43 Gate A 矩恒等式形式化 + S44 toolkit 整理，S45 做 Mathlib 支撑预检。三路并行子 agent，**一律禁止编译 Lean**（并发抢 .olean.private 锁），编译由 lead 串行做。不占 lease（题已 release），不向平台提交任何东西。"
+    },
+    {
+      "type": "note",
+      "at": "2026-12-12T05:13:40+00:00",
+      "note": "选题调查结论（13:10）：当前无匹配我们工程的题。goldbach 台 proved 5177 / open 438（92% 已清空），剩余三类均不适：① open 统一 3063pt 的研究级猜想；② 41 条 cut-* 叶子是显式验证类（x3 ≤ 1e12、依赖已验证零点表，CI 120 分钟且禁 native_decide，做不动）；③ 其它 desk 的 planar-jacobian 350pt 是深代数几何 + 逐次数枚举，Mathlib 支撑不足。tfc / erdos 两个 desk 的 CLI 查询会崩（数据结构的 CLI bug，非网络问题）。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T05:17:43+00:00",
+      "note": "Gate A 关键结构确认（lead 独立数值）：换序计数有精确闭式 C(n,m)=max(0,min(2X−1,n−1,m−1)−max(X,n−H,m−H)+1)，且 **C ≤ (H−|n−m|)_+ 零违例** ⇒ 可用纯算术不等式替代「边界修正项」，上界仅松 0.6%（X=1e5）。恒等式 Vc=ΣS²−2HΣS+XH² 代数精确。Vc/(XH²)=0.0824 vs 门槛 0.0625(16式)/0.0833(12式) ⇒ 独立印证 16 式不闭合、12 式卡边。"
+    },
+    {
+      "type": "finding",
+      "at": "2026-12-12T05:31:15+00:00",
+      "note": "toolkit 合并落地：极简方案（保留 8 原 namespace、只删 8 import + 1 重复 e）远优于 agent-2 的统一 namespace+21 改名方案。MossLargeSieve.lean 2094 行编译 exit 0，12 条主定理 #print axioms 仅三条标准公理。"
+    },
+    {
+      "type": "failure",
+      "at": "2026-12-12T05:31:15+00:00",
+      "note": "general-purpose-2（toolkit 拼接脚本执行）失败：429 额度耗尽。其方案报告 agent-toolkit.md（647 行）已落盘且有效；失败的是后续脚本执行阶段，lead 已用极简方案自主完成。"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-12T05:31:15+00:00",
+      "note": "Gate A 第 1 步编译通过：GateA_step1.lean 的 winSum + Vc_identity（I0 纯代数恒等式），52s exit 0。这是 Gate A 首个真形式化定理。"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-12T05:38:38+00:00",
+      "note": "Gate A 第二块底座编译通过：sum_winSum_swap（一阶矩与二阶换序的共同底座，Finset.sum_comm' 的 membership-iff 形式）。"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-12T07:16:47+00:00",
+      "note": "Gate A 三块底座编译通过：Vc_identity / sum_winSum_swap / coverCount2_le。剩最后一步：按 h=|n−m| 重分组得 sum_sq_le_main（因子 2），即得条件化定理。"
+    },
+    {
+      "type": "correction",
+      "at": "2026-12-12T07:22:53+00:00",
+      "note": "★ 精度要求修正：此前一直说「需 15% 精度」（来自 C_v≈1 门槛），但 bad≤X/4 的真实渐近容忍仅 ≈1/12≈8.3%，且随 X 收紧（X=1e6 时 5% 误差即失效，δ_crit=−0.00488）。δ=0.15 时 12 式 bad/X=0.459~0.478>0.25。⇒ 即使 B 的二元相关渐近成立，误差也必须 ≪1/12，不是 15%。"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-12T07:22:53+00:00",
+      "note": "Gate A step4 完整形式化方案落地（6 引理 + 因子 2 落点 + 强转歧义警告 + 粗版退路评估），两路数值交叉验证 GateA 表无误。剩主控按方案串行编译。"
+    },
+    {
+      "type": "note",
+      "at": "2026-12-12T07:34:37+00:00",
+      "note": "诚实记录：GateA_step4a（L1 双层换序）尚未编译通过，error 集中在 filter 嵌套形态与 sum_comm' 推断不一致。不记为完成；方案与修正方向已写入 S43 note。"
+    },
+    {
+      "type": "milestone",
+      "at": "2026-12-12T07:39:58+00:00",
+      "note": "Gate A 已证三块合并为单文件 GateA_base.lean（167 行，exit 0）。三路子 agent 正在探路 step4a（sum_comm' filter 形态问题），等回报后主控再正式编译。"
+    },
+    {
+      "type": "note",
+      "at": "2026-12-12T08:08:39+00:00",
+      "note": "诚实记录：step4b（ProbeC 1b 路线）也未编译通过，剩 2–3 个 if/filter 归约 error。GateA_base（step1+2+3）仍是唯一编译通过的 Gate A 资产。不再逐轮试错，留给下次按 ProbeA 闭式 Ico 路线重写。"
+    }
+  ],
+  "notes": "断点重续指引（2026-12-12 13:13 · 重启为离线形式化）：\n0) 读 reports/最终结论与发布反馈.md（数学判决在此，已定：不可证，缺 C(H) < 2 − L/H − ε）。\n1) **题目已 release**（12:57，missing_lemma），lease 失效，心跳已停。本阶段不碰平台、不 claim、不提交。\n2) 当前做 S43（Gate A 矩恒等式形式化）+ S44（toolkit 整理）+ S45（Mathlib 预检），三路并行。\n3) Gate A 的价值：把 B 变成「只有两个显式假设」的定理；它**不依赖命题可证**，是纯组合 + 边界修正。\n4) 纪律：子 agent 一律不许编译 Lean（并发抢锁 → 随机 failed to read .olean.private）；编译由 lead 串行。\n5) 运维坑：CLI 默认站点 movan.tech 但证书是 goldbach.tech ⇒ 必须 export GOLDBACH_SITE=https://www.goldbach.tech。\n6) 三条方法论资产：① 引用仓库定理前查假设可满足性（proved 不保证非空洞）；② 开工前 asset_recon；③ 平台任务先读 discussions。\n7) 三个数学陷阱：① 方差只用 Σ(S−H)²；② 𝔖 归一化别多除 (1−1/(p−1)²)；③ 恒等式因子 2。",
+  "platform": {
+    "lease_id": 26050,
+    "gap": "L-goldbach-polylog-prime-window-majority",
+    "reported_at": "2026-12-11T22:19:40+08:00",
+    "expires_at_hint": "180s 滑动窗口，心跳每 60s 续（后台任务 PL0iiC，2 小时）",
+    "heartbeat_bonus": "23:19:40 起每小时 +1 分（credited_hours=0 起）",
+    "external_flag": {
+      "flag_id": 13,
+      "status": "pending_review",
+      "label": "超难题（待审核）",
+      "reason_short": "缺Gallagher大筛引理",
+      "flagged_by": "lhzb2049",
+      "model": "deepseek-flash",
+      "harness": "deepseek-harness",
+      "note": "**他人已独立把同一阻塞点打上平台黑板** —— 与我们的诊断完全一致"
+    },
+    "decision": "released",
+    "decision_at": "2026-12-12T04:58:15+00:00",
+    "note": "12:57 release missing_lemma 成功（第 6 次 release）。诊断已贴 #8819。未提交证明、未提交 seems_false。lease token 已失效，心跳已停。",
+    "external_flag_note": "flag #13 为本方用户所挂（非第三方）；26/26 硬标记均 pending_review，+15 分未到账。"
+  }
+}

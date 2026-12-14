@@ -6,7 +6,7 @@
 
 1. **零第三方运行时依赖**：Python 只用标准库；dsh 插件只用 Node 内置模块。新增依赖须人类同意。
 2. **HITL 不可绕过**：不伪造审批、不自行选 `approve`；高危操作走 `core/hitl.py` / dsh approval。
-3. **不提交运行产物**：`memory/*.sqlite3`、`hitl_audit.jsonl`、`transcripts/`、`delegation/`、`grill/`、`.tmp-tests/` 保持未跟踪。
+3. **不提交运行产物**：`memory/*.sqlite3`、`hitl_audit.jsonl`、`transcripts/`、`delegation/`、`grill/`、`.tmp-tests/` 保持未跟踪；经 Owner 确认的干净快照可放 `records/`（如 `records/2026-12-14-memory/`）。
 4. **不写密钥**：Key 只从环境变量读；日志与提交里不得出现真实 token。
 5. **契约同步**：exit code、dsh 工具 schema、bridge 事件名是外部契约，改动必须同步文档与测试。
 6. **不伪造验证**：不许改/删断言凑绿；没跑过的验证写“未验证”。
