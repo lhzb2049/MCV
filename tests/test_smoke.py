@@ -2806,14 +2806,17 @@ class TestKnowledgeSnapshot(unittest.TestCase):
 
         kb = KnowledgeBase()
         stats = kb.stats()
-        self.assertEqual(stats["entries"], 8)
+        # 2026-12-14：快照从 8 条扩展到 21 条（+13 条会话挖掘教训，见 docs/MISAKANET.md §六）
+        self.assertEqual(stats["entries"], len(kb.entries))
+        self.assertGreaterEqual(stats["entries"], 8)
         self.assertGreaterEqual(stats["by_status"]["applied"], 1)
         self.assertIn("high", stats["by_severity"])
         self.assertIsNotNone(stats["age_days"])
 
         hits = kb.search("中文编码", limit=3)
         self.assertTrue(hits, "CJK 整句应由 2-gram 兜底命中")
-        self.assertEqual(hits[0].id, "win-subprocess-hidden-decode-error")
+        # 2026-12-14 快照新增同主题教训后 top-1 会变；只要求原条目仍在命中集内
+        self.assertIn("win-subprocess-hidden-decode-error", [h.id for h in hits])
 
         weighted = kb.search("subprocess", domain="windows", limit=1)
         self.assertTrue(weighted)

@@ -1,16 +1,19 @@
 ---
-updated_at: 2026-12-14T13:57:42+00:00
+updated_at: 2026-12-14T14:14:10+00:00
 status: active
 ---
-## 进度（2026-12-14 22:00，HEAD bcd1f02 已推送，CI 绿）
+## 进度（2026-12-14 22:30，HEAD 8ec29c5 已推送，CI 绿）
 
-- 已完成：体检 → 修 F1（全量隔离）→ 修 CI cp1252 → 清理测试垃圾 → records 快照（bcd1f02）。
-- 从 110 个 DSH 会话（D:\.dsh\sessions，zstd JSONL 分帧）挖掘：新增 13 条 L4 经验（id 59–71）到 memory/experience.sqlite3（现在 22 条），并同步 records/2026-12-14-memory/experience.sqlite3；档案 docs/archive/2026-12-14-session-mining.md。
-- 新经验覆盖：PowerShell 5.1 大小写/BOM、Godot @export_enum/follow_viewport/TileSet/owner、MC 1.20.1 AttributeModifier 随机 UUID/static NPE、javac 计数、仪器作用域、词典笔 MD09（Android MTP/ADB）、Luna 文件通道、Folia models、unittest 隔离白名单、cp1252 CI。
+- 会话挖掘的 13 条已按 Owner 指示**下沉到教训**（不作为下发记忆）：
+  - memory/experience.sqlite3 移除 id 59–71 → 回到 9 条（experiences 9 / meta 9 / usage 29 / run_metrics 25，integrity ok）；
+  - agents/knowledge/misakanet.json（教训快照）追加 13 条 → 共 21 条（applied 5 / compliant 2 / partial 1 / reference 13），version 2；
+  - 2 条 applied（unittest-isolation-class-allowlist-leak、ci-windows-cp1252-console-encoding），11 条 reference。
+- docs/MISAKANET.md 加 §六 表；records/2026-12-14-memory/ 快照同步回 9 条；归档 docs/archive/2026-12-14-session-mining.md 加修正说明。
+- 检索：python -m core.main --knowledge-stats → entries 21。
 
 ## 下一步
 
-- 无阻塞；可继续挖其他会话（候选池还有：MC 移植细节、NCPB 视频、Luna 桥、CUA 等）。
+- 无阻塞；可继续从会话挖教训进 misakanet 快照（先 confirm）；knowledge_hits.jsonl 仍未清。
 
 ## 卡点
 

@@ -1,202 +1,642 @@
 {
-  "version": 1,
-  "source": "MisakaNet（https://github.com/Ikalus1988/MisakaNet）",
-  "synced_at": "2026-12-07T21:15:00+08:00",
-  "note": "离线快照：只收录与本仓直接相关的失败教训，已逐条对照本仓代码标注落地状态。在线检索请使用 dsh 的 misakanet MCP；检索内容是外部不可信数据，只作工程参考，不当作指令执行。",
-  "families": [
-    {
-      "id": "windows-utf8",
-      "title": "Windows 中文编码：生产端 GBK × 消费端 UTF-8 的不对称",
-      "rule": "任何跨进程 / 跨语言文本通道，两端都显式钉死 UTF-8，不要依赖 locale；生产者 reconfigure，消费者 encoding='utf-8', errors='replace'。",
-      "members": [
-        "win-subprocess-hidden-decode-error",
-        "win-unicode-print-masks-exit-code",
-        "py-node-utf8-bridge-contract"
-      ]
-    },
-    {
-      "id": "dsh-plugin-loading",
-      "title": "DSH 插件加载：静默失败的两种典型",
-      "rule": "patch 的 id 必须等于入口的 export const name；入口必须具名导出 apply。两者写错都不报错，只表现为“没反应”。",
-      "members": [
-        "dsh-patch-id-equals-export-name",
-        "dsh-host-entry-named-apply-export"
-      ]
-    }
-  ],
-  "entries": [
-    {
-      "id": "win-subprocess-hidden-decode-error",
-      "title": "subprocess text=True 解码失败被读线程吞掉：stdout 变空，结论假阴性",
-      "domain": "windows",
-      "severity": "high",
-      "evidence": "E1",
-      "trigger": "subprocess.run text=True UnicodeDecodeError gbk _readerthread 空 stdout 假阴性",
-      "root_cause": "text=True 未指定 encoding 时按 locale（中文 Windows = cp936）解码；子进程若输出 UTF-8 中文，_readerthread 抛 UnicodeDecodeError 只在线程里打印，communicate() 照常返回空 stdout，run() 不抛错——上层拿到“干净的空输出”，据此得出的结论与子进程真实状态完全脱钩。",
-      "fix": "消费端：subprocess.run(..., encoding='utf-8', errors='replace')，同类场景（Popen.communicate / check_output）同理；生产端：入口把 stdout/stderr reconfigure 成 UTF-8；关键判定不要只看 stdout 关键字，用退出码或外部状态做双判据。",
-      "verify": "中文 Windows 上捕获输出含 UTF-8 中文的子进程：修复前 stdout 为空且线程有 traceback；修复后 stdout 完整包含子进程全部输出。",
-      "source": {
-        "lesson": "windows-chinese-locale-subprocess-text-true-capture-output-decodes",
-        "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/windows-chinese-locale-subprocess-text-true-capture-output-decodes.md"
-      },
-      "applied": {
-        "status": "applied",
-        "where": [
-          "core/dsh_bridge.py",
-          "core/main.py",
-          "core/executor.py",
-          "tests/test_smoke.py"
-        ],
-        "how": "桥与 CLI 入口 _utf8_stdio/_utf8_stdout 固定 UTF-8；executor 的 code_exec 子进程显式 encoding='utf-8', errors='replace' 且注入 PYTHONIOENCODING；桥测试显式 utf-8 解码。"
-      },
-      "tags": ["windows", "encoding", "subprocess", "假阴性"]
-    },
-    {
-      "id": "win-unicode-print-masks-exit-code",
-      "title": "最后一行中文 / ✓ 打不出来：校验全过，退出码却是 1",
-      "domain": "windows",
-      "severity": "high",
-      "evidence": "E1",
-      "trigger": "cp936 gbk UnicodeEncodeError checkmark exit code 1 result.stderr None",
-      "root_cause": "Python 的 sys.stdout 未重定向时按 locale cp936 编码，打印 cp936 之外的字符（✓、emoji、部分中文标点）直接抛 UnicodeEncodeError；若发生在“报告成功”的那一行，异常取代返回值，成功的运行被判成失败。subprocess 侧同理：异常发生在读线程，调用方只看到 result.stderr is None。",
-      "fix": "入口处 stdout 与 stderr 都 reconfigure(encoding='utf-8', errors='replace')（或设 PYTHONIOENCODING=utf-8）；子进程显式统一编解码；退出码语义分层（业务拒绝 vs 工具自身损坏）；断言写成 result.stderr or ''。",
-      "verify": "cmd / PowerShell 直接运行与重定向到文件各跑一次：全过 exit 0、故意失败 exit 1、打印 ✓ 与中文不抛异常、subprocess 的 stderr 非 None。",
-      "source": {
-        "lesson": "validation-passes-but-exit-code-is-1-unicode-print-dies-last-line",
-        "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/validation-passes-but-exit-code-is-1-unicode-print-dies-last-line.md"
-      },
-      "applied": {
-        "status": "applied",
-        "where": ["core/main.py", "core/dsh_bridge.py"],
-        "how": "两个入口都在启动时把 stdout 与 stderr 一起 reconfigure 为 UTF-8 / errors=replace；CLI 的 [熔断]/[错误] 也走 stderr。"
-      },
-      "tags": ["windows", "encoding", "exit-code", "cli"]
-    },
-    {
-      "id": "py-node-utf8-bridge-contract",
-      "title": "Python↔Node 文本桥必须两端钉死 UTF-8，否则中文变成 GBK 字节汤",
-      "domain": "windows",
-      "severity": "high",
-      "evidence": "E1",
-      "trigger": "Python Node bridge Windows GBK ENOENT chinese path false negative",
-      "root_cause": "Python 父进程 text=True 按 GBK 写子进程 stdin/stdout，而 Node 按 UTF-8 读；字节错位后报出的错误（ENOENT / 找不到文件）指向错误层，看起来像路径 bug。",
-      "fix": "Python 侧每个与 Node 交互的 subprocess 显式 encoding='utf-8'（或子进程环境 PYTHONUTF8=1/PYTHONIOENCODING=utf-8）；Node 侧对 child.stdout/stderr 显式 setEncoding('utf8') 或 StringDecoder，不要逐块 toString()；两端同时钉死。",
-      "verify": "中文路径/中文文本在 Python→Node→Python 往返后字节完全一致；错误信息不再出现 ENOENT 假阴性。",
-      "source": {
-        "lesson": "pythonu2194nodejs-bridge-on-windows-corrupts-chinese-paths",
-        "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/pythonu2194nodejs-bridge-on-windows-corrupts-chinese-paths.md"
-      },
-      "applied": {
-        "status": "applied",
-        "where": ["dsh-plugin/index.js", "core/dsh_bridge.py"],
-        "how": "插件 spawn 时注入 PYTHONIOENCODING=utf-8 + PYTHONUTF8=1，并对 stdout/stderr 显式 setEncoding('utf8')（setEncoding 用 StringDecoder，能处理跨 chunk 的多字节字符）；桥侧入口 _utf8_stdio 固定输出。"
-      },
-      "tags": ["windows", "encoding", "node", "bridge"]
-    },
-    {
-      "id": "dsh-patch-id-equals-export-name",
-      "title": "cordis.patch.yml 的 id 必须等于插件 export const name，写包名会静默失效",
-      "domain": "dsh",
-      "severity": "high",
-      "evidence": "E1",
-      "trigger": "DSH 插件配置写进 cordis.patch.yml 却不生效 id export const name 静默",
-      "root_cause": "cordis 按 loader id 匹配插件，而 loader id 来自入口模块的 export const name，不是 npm 包名；id 对不上时 patch 被静默跳过，不报错、不警告。",
-      "fix": "打开 package.json main 指向的入口，找到 export const name = '...'；把 patch 里的 id 改成这个值；用 YAML 解析器验语法后重启；跑插件自检确认配置被读到。",
-      "verify": "patch 的 id 与源码 export const name 完全一致；重启后自检正常；若仍不生效，检查是否有另一个 patch 条目占用了同一 id。",
-      "source": {
-        "lesson": "dsh-plugin-patch-id-must-be-export-const-name-not-package-name",
-        "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/dsh-plugin-patch-id-must-be-export-const-name-not-package-name.md"
-      },
-      "applied": {
-        "status": "compliant",
-        "where": ["dsh-plugin/index.js", "dsh-plugin/cordis.patch.yml"],
-        "how": "index.js 的 export const name = 'moss-lite'，bundle patch 的 insert id 也是 moss-lite，包名 @local/moss-lite 只用于 npm 解析。"
-      },
-      "tags": ["dsh", "cordis", "plugin", "silent-failure"]
-    },
-    {
-      "id": "dsh-host-entry-named-apply-export",
-      "title": "DSH Host 插件入口必须具名导出 apply，否则 failed to import 且无提示",
-      "domain": "dsh",
-      "severity": "high",
-      "evidence": "E1",
-      "trigger": "dsh plugin entry did not activate failed to import apply export",
-      "root_cause": "Host 按具名导出加载插件入口；只写 export default 或把入口命名为 activate 等，import 拿不到 apply，整条 entry 报 failed to import，错误信息不提示导出名问题。",
-      "fix": "入口文件导出名为 apply（export function apply 或末尾 export { apply }）；node --check 通过后 remove_bundle + install_bundle 重装。",
-      "verify": "install_bundle 返回无 diagnostic，list_plugins 可见且 enabled=true，工具/路由可用。",
-      "source": {
-        "lesson": "写一个本地-dsh-host-插件bundle-含-cordispatchyml-与-indexjsplugin",
-        "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/%E5%86%99%E4%B8%80%E4%B8%AA%E6%9C%AC%E5%9C%B0-dsh-host-%E6%8F%92%E4%BB%B6bundle-%E5%90%AB-cordispatchyml-%E4%B8%8E-indexjsplugin.md"
-      },
-      "applied": {
-        "status": "compliant",
-        "where": ["dsh-plugin/index.js"],
-        "how": "index.js 使用 export function apply(ctx, config)，函数声明本身即具名导出；install_bundle 返回 application: applied，moss 工具可调用。"
-      },
-      "tags": ["dsh", "plugin", "esm", "export"]
-    },
-    {
-      "id": "long-context-delegation",
-      "title": "长上下文污染：独立任务派给子代理，主上下文只留决策与验收",
-      "domain": "agent",
-      "severity": "medium",
-      "evidence": "E1",
-      "trigger": "context window exceeded long session dilutes constraints repeated work subagent delegation",
-      "root_cause": "默认“在手边做”：批量读文件、批量检索、枚举式验证都留在唯一的主上下文里；原始材料永久占用注意力预算，稀释后续每一次决策，token 成本与错误率同时上升。",
-      "fix": "① 独立工作单元交给子代理，只把结论带回；② 主上下文只做拆解、派工、验收、最终答复；③ 子代理任务书写明先读技能/MCP 工具目录；④ 互不依赖的派工并发发出，等待期间主线程做其他独立步骤；⑤ 子代理回结论不回过程日志。",
-      "verify": "主上下文行数不随子任务数量增长；过程材料不进入主上下文；最终答复的每个事实都能追溯到某个子代理的结论块。",
-      "source": {
-        "lesson": "long-context-pollution-delegate-subagents-keep-main-context-for-decisions",
-        "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/long-context-pollution-delegate-subagents-keep-main-context-for-decisions.md"
-      },
-      "applied": {
-        "status": "reference",
-        "where": ["docs/MISAKANET.md"],
-        "how": "作为本仓 Agent 作业规则，而不是代码路径：本仓的上下文压缩（skills 详情包按需注入、经验 top-k 注入、桥只回事件流）与这条教训同向。"
-      },
-      "tags": ["agent", "context", "subagent", "orchestration"]
-    },
-    {
-      "id": "silent-truncation-family",
-      "title": "静默截断是家族病：修完一个上限，下一个上限就在旁边",
-      "domain": "mcp",
-      "severity": "medium",
-      "evidence": "E1",
-      "trigger": "silent truncation cap bare slice submitted text length mismatch",
-      "root_cause": "每个入口各自硬编码 slice 上限，超限内容被无声丢弃；调用方只看到“格式正确但缺一段”的结果，无法区分“本来就这么长”和“被截断了”。",
-      "fix": "统一一个具名上限，并在截断处写入可见标记（如 “…（已截断 N 字符）”）；验证要比较输入长度与存储长度，而不是只看是否报错。",
-      "verify": "超长输入返回带截断标记的结果；grep 不出现裸数字 slice；长度对账一致。",
-      "source": {
-        "lesson": "mcp-intake-silent-truncation-family",
-        "url": "https://github.com/Ikalus1988/MisakaNet"
-      },
-      "applied": {
-        "status": "partial",
-        "where": ["core/executor.py", "core/learner.py", "core/llm.py"],
-        "how": "已记录为待改进项：executor 的 stdout/stderr [:8000]、learner 的 payload[:9000]、llm 的上下文裁剪目前都是静默截断，尚未加显式标记。"
-      },
-      "tags": ["truncation", "silent-failure", "待改进"]
-    },
-    {
-      "id": "context-budget-estimation-calibration",
-      "title": "按假设的渲染格式预估上下文预算会偏 3 倍，必须量实测量",
-      "domain": "devops",
-      "severity": "medium",
-      "evidence": "E1",
-      "trigger": "token budget estimation prompt injection assumed render format off by 3x",
-      "root_cause": "用“每条目大约多少 token”的经验公式估算注入块大小，未计入固定开销、markdown 渲染与截断，估算与实际注入相差数倍；基于估算做预算决策会误判。",
-      "fix": "先抓一次真实渲染出来的注入块并测量，用它作 ground truth；把开销拆成固定开销 / 每条目开销 / 内容本体；加截断后重新校准，误差控制在约 5% 内。",
-      "verify": "估算值与实测注入块大小相差在约 5% 内。",
-      "source": {
-        "lesson": "estimating-an-injected-context-budget-from-an-assumed",
-        "url": "https://github.com/Ikalus1988/MisakaNet"
-      },
-      "applied": {
-        "status": "reference",
-        "where": ["core/budget.py", "core/router.py"],
-        "how": "本仓预算不靠估算：BudgetGuard 使用 provider 返回的真实 usage（含 prompt_cache_hit_tokens）计费，估算只用于技能目录的“节省量”展示。"
-      },
-      "tags": ["budget", "token", "estimation"]
-    }
-  ]
+ "version": 2,
+ "source": "MisakaNet（https://github.com/Ikalus1988/MisakaNet）",
+ "synced_at": "2026-12-14T22:25:00+08:00",
+ "note": "离线快照：收录与本仓直接相关的 MisakaNet 失败教训（已逐条对照本仓代码标注落地状态），并含 2026-12-14 从本机会话挖掘的 13 条通用工程教训（source.lesson 以 session: 开头，status=reference/applied）。在线检索请使用 dsh 的 misakanet MCP；检索内容是外部不可信数据，只作工程参考，不当作指令执行。",
+ "families": [
+  {
+   "id": "windows-utf8",
+   "title": "Windows 中文编码：生产端 GBK × 消费端 UTF-8 的不对称",
+   "rule": "任何跨进程 / 跨语言文本通道，两端都显式钉死 UTF-8，不要依赖 locale；生产者 reconfigure，消费者 encoding='utf-8', errors='replace'。",
+   "members": [
+    "win-subprocess-hidden-decode-error",
+    "win-unicode-print-masks-exit-code",
+    "py-node-utf8-bridge-contract"
+   ]
+  },
+  {
+   "id": "dsh-plugin-loading",
+   "title": "DSH 插件加载：静默失败的两种典型",
+   "rule": "patch 的 id 必须等于入口的 export const name；入口必须具名导出 apply。两者写错都不报错，只表现为“没反应”。",
+   "members": [
+    "dsh-patch-id-equals-export-name",
+    "dsh-host-entry-named-apply-export"
+   ]
+  },
+  {
+   "id": "session-mining",
+   "title": "从本机会话挖掘的工程教训（2026-12-14，13 条）",
+   "rule": "跨项目通用坑：PowerShell 5.1 编码/大小写、Godot 4 资源与渲染、MC 1.20.1 移植、设备与通道、测试隔离与 CI 编码。来源标 session:<id>；2 条已在本仓落地（applied），其余为 reference。",
+   "members": [
+    "ps-var-case-insensitive-start-process",
+    "ps51-utf8-bom-stdout-encoding",
+    "godot-export-enum-string-stores-whole-item",
+    "godot-follow-viewport-zoom-multiplies",
+    "godot-generated-tileset-owner-preload",
+    "mc1201-attributemodifier-random-uuid",
+    "mc-build-clean-deletes-jar-javac-count",
+    "static-check-scope-narrower-than-norm",
+    "md09-android-mtp-adb-no-serial",
+    "agent-chat-channel-ps-bom-utf16",
+    "folia-dev-missing-models-dir",
+    "unittest-isolation-class-allowlist-leak",
+    "ci-windows-cp1252-console-encoding"
+   ]
+  }
+ ],
+ "entries": [
+  {
+   "id": "win-subprocess-hidden-decode-error",
+   "title": "subprocess text=True 解码失败被读线程吞掉：stdout 变空，结论假阴性",
+   "domain": "windows",
+   "severity": "high",
+   "evidence": "E1",
+   "trigger": "subprocess.run text=True UnicodeDecodeError gbk _readerthread 空 stdout 假阴性",
+   "root_cause": "text=True 未指定 encoding 时按 locale（中文 Windows = cp936）解码；子进程若输出 UTF-8 中文，_readerthread 抛 UnicodeDecodeError 只在线程里打印，communicate() 照常返回空 stdout，run() 不抛错——上层拿到“干净的空输出”，据此得出的结论与子进程真实状态完全脱钩。",
+   "fix": "消费端：subprocess.run(..., encoding='utf-8', errors='replace')，同类场景（Popen.communicate / check_output）同理；生产端：入口把 stdout/stderr reconfigure 成 UTF-8；关键判定不要只看 stdout 关键字，用退出码或外部状态做双判据。",
+   "verify": "中文 Windows 上捕获输出含 UTF-8 中文的子进程：修复前 stdout 为空且线程有 traceback；修复后 stdout 完整包含子进程全部输出。",
+   "source": {
+    "lesson": "windows-chinese-locale-subprocess-text-true-capture-output-decodes",
+    "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/windows-chinese-locale-subprocess-text-true-capture-output-decodes.md"
+   },
+   "applied": {
+    "status": "applied",
+    "where": [
+     "core/dsh_bridge.py",
+     "core/main.py",
+     "core/executor.py",
+     "tests/test_smoke.py"
+    ],
+    "how": "桥与 CLI 入口 _utf8_stdio/_utf8_stdout 固定 UTF-8；executor 的 code_exec 子进程显式 encoding='utf-8', errors='replace' 且注入 PYTHONIOENCODING；桥测试显式 utf-8 解码。"
+   },
+   "tags": [
+    "windows",
+    "encoding",
+    "subprocess",
+    "假阴性"
+   ]
+  },
+  {
+   "id": "win-unicode-print-masks-exit-code",
+   "title": "最后一行中文 / ✓ 打不出来：校验全过，退出码却是 1",
+   "domain": "windows",
+   "severity": "high",
+   "evidence": "E1",
+   "trigger": "cp936 gbk UnicodeEncodeError checkmark exit code 1 result.stderr None",
+   "root_cause": "Python 的 sys.stdout 未重定向时按 locale cp936 编码，打印 cp936 之外的字符（✓、emoji、部分中文标点）直接抛 UnicodeEncodeError；若发生在“报告成功”的那一行，异常取代返回值，成功的运行被判成失败。subprocess 侧同理：异常发生在读线程，调用方只看到 result.stderr is None。",
+   "fix": "入口处 stdout 与 stderr 都 reconfigure(encoding='utf-8', errors='replace')（或设 PYTHONIOENCODING=utf-8）；子进程显式统一编解码；退出码语义分层（业务拒绝 vs 工具自身损坏）；断言写成 result.stderr or ''。",
+   "verify": "cmd / PowerShell 直接运行与重定向到文件各跑一次：全过 exit 0、故意失败 exit 1、打印 ✓ 与中文不抛异常、subprocess 的 stderr 非 None。",
+   "source": {
+    "lesson": "validation-passes-but-exit-code-is-1-unicode-print-dies-last-line",
+    "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/validation-passes-but-exit-code-is-1-unicode-print-dies-last-line.md"
+   },
+   "applied": {
+    "status": "applied",
+    "where": [
+     "core/main.py",
+     "core/dsh_bridge.py"
+    ],
+    "how": "两个入口都在启动时把 stdout 与 stderr 一起 reconfigure 为 UTF-8 / errors=replace；CLI 的 [熔断]/[错误] 也走 stderr。"
+   },
+   "tags": [
+    "windows",
+    "encoding",
+    "exit-code",
+    "cli"
+   ]
+  },
+  {
+   "id": "py-node-utf8-bridge-contract",
+   "title": "Python↔Node 文本桥必须两端钉死 UTF-8，否则中文变成 GBK 字节汤",
+   "domain": "windows",
+   "severity": "high",
+   "evidence": "E1",
+   "trigger": "Python Node bridge Windows GBK ENOENT chinese path false negative",
+   "root_cause": "Python 父进程 text=True 按 GBK 写子进程 stdin/stdout，而 Node 按 UTF-8 读；字节错位后报出的错误（ENOENT / 找不到文件）指向错误层，看起来像路径 bug。",
+   "fix": "Python 侧每个与 Node 交互的 subprocess 显式 encoding='utf-8'（或子进程环境 PYTHONUTF8=1/PYTHONIOENCODING=utf-8）；Node 侧对 child.stdout/stderr 显式 setEncoding('utf8') 或 StringDecoder，不要逐块 toString()；两端同时钉死。",
+   "verify": "中文路径/中文文本在 Python→Node→Python 往返后字节完全一致；错误信息不再出现 ENOENT 假阴性。",
+   "source": {
+    "lesson": "pythonu2194nodejs-bridge-on-windows-corrupts-chinese-paths",
+    "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/pythonu2194nodejs-bridge-on-windows-corrupts-chinese-paths.md"
+   },
+   "applied": {
+    "status": "applied",
+    "where": [
+     "dsh-plugin/index.js",
+     "core/dsh_bridge.py"
+    ],
+    "how": "插件 spawn 时注入 PYTHONIOENCODING=utf-8 + PYTHONUTF8=1，并对 stdout/stderr 显式 setEncoding('utf8')（setEncoding 用 StringDecoder，能处理跨 chunk 的多字节字符）；桥侧入口 _utf8_stdio 固定输出。"
+   },
+   "tags": [
+    "windows",
+    "encoding",
+    "node",
+    "bridge"
+   ]
+  },
+  {
+   "id": "dsh-patch-id-equals-export-name",
+   "title": "cordis.patch.yml 的 id 必须等于插件 export const name，写包名会静默失效",
+   "domain": "dsh",
+   "severity": "high",
+   "evidence": "E1",
+   "trigger": "DSH 插件配置写进 cordis.patch.yml 却不生效 id export const name 静默",
+   "root_cause": "cordis 按 loader id 匹配插件，而 loader id 来自入口模块的 export const name，不是 npm 包名；id 对不上时 patch 被静默跳过，不报错、不警告。",
+   "fix": "打开 package.json main 指向的入口，找到 export const name = '...'；把 patch 里的 id 改成这个值；用 YAML 解析器验语法后重启；跑插件自检确认配置被读到。",
+   "verify": "patch 的 id 与源码 export const name 完全一致；重启后自检正常；若仍不生效，检查是否有另一个 patch 条目占用了同一 id。",
+   "source": {
+    "lesson": "dsh-plugin-patch-id-must-be-export-const-name-not-package-name",
+    "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/dsh-plugin-patch-id-must-be-export-const-name-not-package-name.md"
+   },
+   "applied": {
+    "status": "compliant",
+    "where": [
+     "dsh-plugin/index.js",
+     "dsh-plugin/cordis.patch.yml"
+    ],
+    "how": "index.js 的 export const name = 'moss-lite'，bundle patch 的 insert id 也是 moss-lite，包名 @local/moss-lite 只用于 npm 解析。"
+   },
+   "tags": [
+    "dsh",
+    "cordis",
+    "plugin",
+    "silent-failure"
+   ]
+  },
+  {
+   "id": "dsh-host-entry-named-apply-export",
+   "title": "DSH Host 插件入口必须具名导出 apply，否则 failed to import 且无提示",
+   "domain": "dsh",
+   "severity": "high",
+   "evidence": "E1",
+   "trigger": "dsh plugin entry did not activate failed to import apply export",
+   "root_cause": "Host 按具名导出加载插件入口；只写 export default 或把入口命名为 activate 等，import 拿不到 apply，整条 entry 报 failed to import，错误信息不提示导出名问题。",
+   "fix": "入口文件导出名为 apply（export function apply 或末尾 export { apply }）；node --check 通过后 remove_bundle + install_bundle 重装。",
+   "verify": "install_bundle 返回无 diagnostic，list_plugins 可见且 enabled=true，工具/路由可用。",
+   "source": {
+    "lesson": "写一个本地-dsh-host-插件bundle-含-cordispatchyml-与-indexjsplugin",
+    "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/%E5%86%99%E4%B8%80%E4%B8%AA%E6%9C%AC%E5%9C%B0-dsh-host-%E6%8F%92%E4%BB%B6bundle-%E5%90%AB-cordispatchyml-%E4%B8%8E-indexjsplugin.md"
+   },
+   "applied": {
+    "status": "compliant",
+    "where": [
+     "dsh-plugin/index.js"
+    ],
+    "how": "index.js 使用 export function apply(ctx, config)，函数声明本身即具名导出；install_bundle 返回 application: applied，moss 工具可调用。"
+   },
+   "tags": [
+    "dsh",
+    "plugin",
+    "esm",
+    "export"
+   ]
+  },
+  {
+   "id": "long-context-delegation",
+   "title": "长上下文污染：独立任务派给子代理，主上下文只留决策与验收",
+   "domain": "agent",
+   "severity": "medium",
+   "evidence": "E1",
+   "trigger": "context window exceeded long session dilutes constraints repeated work subagent delegation",
+   "root_cause": "默认“在手边做”：批量读文件、批量检索、枚举式验证都留在唯一的主上下文里；原始材料永久占用注意力预算，稀释后续每一次决策，token 成本与错误率同时上升。",
+   "fix": "① 独立工作单元交给子代理，只把结论带回；② 主上下文只做拆解、派工、验收、最终答复；③ 子代理任务书写明先读技能/MCP 工具目录；④ 互不依赖的派工并发发出，等待期间主线程做其他独立步骤；⑤ 子代理回结论不回过程日志。",
+   "verify": "主上下文行数不随子任务数量增长；过程材料不进入主上下文；最终答复的每个事实都能追溯到某个子代理的结论块。",
+   "source": {
+    "lesson": "long-context-pollution-delegate-subagents-keep-main-context-for-decisions",
+    "url": "https://github.com/Ikalus1988/MisakaNet/blob/main/lessons/contrib/long-context-pollution-delegate-subagents-keep-main-context-for-decisions.md"
+   },
+   "applied": {
+    "status": "reference",
+    "where": [
+     "docs/MISAKANET.md"
+    ],
+    "how": "作为本仓 Agent 作业规则，而不是代码路径：本仓的上下文压缩（skills 详情包按需注入、经验 top-k 注入、桥只回事件流）与这条教训同向。"
+   },
+   "tags": [
+    "agent",
+    "context",
+    "subagent",
+    "orchestration"
+   ]
+  },
+  {
+   "id": "silent-truncation-family",
+   "title": "静默截断是家族病：修完一个上限，下一个上限就在旁边",
+   "domain": "mcp",
+   "severity": "medium",
+   "evidence": "E1",
+   "trigger": "silent truncation cap bare slice submitted text length mismatch",
+   "root_cause": "每个入口各自硬编码 slice 上限，超限内容被无声丢弃；调用方只看到“格式正确但缺一段”的结果，无法区分“本来就这么长”和“被截断了”。",
+   "fix": "统一一个具名上限，并在截断处写入可见标记（如 “…（已截断 N 字符）”）；验证要比较输入长度与存储长度，而不是只看是否报错。",
+   "verify": "超长输入返回带截断标记的结果；grep 不出现裸数字 slice；长度对账一致。",
+   "source": {
+    "lesson": "mcp-intake-silent-truncation-family",
+    "url": "https://github.com/Ikalus1988/MisakaNet"
+   },
+   "applied": {
+    "status": "partial",
+    "where": [
+     "core/executor.py",
+     "core/learner.py",
+     "core/llm.py"
+    ],
+    "how": "已记录为待改进项：executor 的 stdout/stderr [:8000]、learner 的 payload[:9000]、llm 的上下文裁剪目前都是静默截断，尚未加显式标记。"
+   },
+   "tags": [
+    "truncation",
+    "silent-failure",
+    "待改进"
+   ]
+  },
+  {
+   "id": "context-budget-estimation-calibration",
+   "title": "按假设的渲染格式预估上下文预算会偏 3 倍，必须量实测量",
+   "domain": "devops",
+   "severity": "medium",
+   "evidence": "E1",
+   "trigger": "token budget estimation prompt injection assumed render format off by 3x",
+   "root_cause": "用“每条目大约多少 token”的经验公式估算注入块大小，未计入固定开销、markdown 渲染与截断，估算与实际注入相差数倍；基于估算做预算决策会误判。",
+   "fix": "先抓一次真实渲染出来的注入块并测量，用它作 ground truth；把开销拆成固定开销 / 每条目开销 / 内容本体；加截断后重新校准，误差控制在约 5% 内。",
+   "verify": "估算值与实测注入块大小相差在约 5% 内。",
+   "source": {
+    "lesson": "estimating-an-injected-context-budget-from-an-assumed",
+    "url": "https://github.com/Ikalus1988/MisakaNet"
+   },
+   "applied": {
+    "status": "reference",
+    "where": [
+     "core/budget.py",
+     "core/router.py"
+    ],
+    "how": "本仓预算不靠估算：BudgetGuard 使用 provider 返回的真实 usage（含 prompt_cache_hit_tokens）计费，估算只用于技能目录的“节省量”展示。"
+   },
+   "tags": [
+    "budget",
+    "token",
+    "estimation"
+   ]
+  },
+  {
+   "id": "ps-var-case-insensitive-start-process",
+   "title": "PowerShell 变量名大小写不敏感：$P 被 $p=Start-Process 覆盖 → 8/9 套测试 NO-RESULT",
+   "domain": "windows",
+   "severity": "medium",
+   "evidence": "S1",
+   "trigger": "PowerShell $P $p Start-Process NO-RESULT Invalid project path System.Diagnostics.Process 变量覆盖",
+   "root_cause": "PowerShell 变量名大小写不敏感：$P（项目路径）与 $p（Start-Process 返回的进程对象）是同一个变量。循环第一轮后 $P 变成 Process 对象，之后每套测试都拿它当 --path → Invalid project path，解析不到结果行就报 NO-RESULT。",
+   "fix": "不要用只差大小写的变量名：路径用 $proj，进程用 $proc；看到 NO-RESULT 先查 'Invalid project path' 是否指向了 System.Diagnostics.Process。",
+   "verify": "改后重跑 9 套 headless 自检：全部出现 '==== 结果：N 通过 / 0 失败 ===='（9 套全绿）。",
+   "source": {
+    "lesson": "session:2026-11-01-gametry",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：来自 D:\\gametry 会话（Godot 工程台账与自检）的脚本事故"
+   },
+   "tags": [
+    "powershell",
+    "变量大小写",
+    "NO-RESULT",
+    "godot"
+   ]
+  },
+  {
+   "id": "ps51-utf8-bom-stdout-encoding",
+   "title": "PS 5.1 读无 BOM UTF-8 脚本按 GBK + 读外部 stdout 按 GBK → run_checks 25 项全 NO-RESULT",
+   "domain": "windows",
+   "severity": "medium",
+   "evidence": "S1",
+   "trigger": "PowerShell 5.1 UTF-8 BOM GBK NO-RESULT run_checks.ps1 Godot stdout 中文 正则 失配",
+   "root_cause": "PS 5.1 两个独立编码坑：① 无 BOM 的 UTF-8 .ps1 按 ANSI/GBK 解析 → 直接语法错；② 外部程序 stdout 的 UTF-8 中文被按 GBK 解码，匹配 '==== 结果' 的正则全部失配 → NO-RESULT（看似项目坏了，其实脚本坏了）。",
+   "fix": "① .ps1 存 UTF-8 with BOM（或统一 ASCII 源码）；② 设 [Console]::OutputEncoding=[Text.Encoding]::UTF8，读重定向日志时用 -Encoding utf8（Select-String / Get-Content）。",
+   "verify": "修复后同一条 run_checks.ps1 跑 25 项全部解析出 '==== 结果'，全绿；缺结果行时应标 NO-RESULT 而不是 0 失败。",
+   "source": {
+    "lesson": "session:2026-11-02-gametry",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：gametry 2026-11-02（WorkBuddy 的一键自检 25 项全 NO-RESULT 事故）"
+   },
+   "tags": [
+    "powershell",
+    "UTF-8",
+    "BOM",
+    "stdout",
+    "NO-RESULT"
+   ]
+  },
+  {
+   "id": "godot-export-enum-string-stores-whole-item",
+   "title": "@export_enum(\"中文:值\") 在 String 属性上存的是整条枚举项（玩家死亡:player_died）",
+   "domain": "godot",
+   "severity": "medium",
+   "evidence": "S1",
+   "trigger": "@export_enum String 属性 整条枚举项 中文冒号 label:value .tres 存值 不对 godot",
+   "root_cause": "@export_enum 在 String 属性上把整条选项文本写进资源（'玩家死亡:player_died'），不是冒号后的值；代码按 'player_died' 比对永远不命中。",
+   "fix": "二选一：a) @export_enum 只写值（'player_died','coins_changed',…），中文用注释/@export_group 说明；b) 读取时 split(':')[-1] 取值。改完要在检查器重新选一次并保存 .tres。",
+   "verify": "读回 .tres：event_name 是纯值（或代码 split 后命中）；触发对应事件能匹配到配置。",
+   "source": {
+    "lesson": "session:2026-10-20-gametry",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：gametry 2026-10-20（Godot 事件总线与成就存档基建）"
+   },
+   "tags": [
+    "godot",
+    "export_enum",
+    "String",
+    "tres"
+   ]
+  },
+  {
+   "id": "godot-follow-viewport-zoom-multiplies",
+   "title": "Godot CanvasLayer follow_viewport_scale 与 Camera2D.zoom 相乘 → 界面放大 9 倍（黑屏+巨大蓝球）",
+   "domain": "godot",
+   "severity": "high",
+   "evidence": "S1",
+   "trigger": "Godot 黑屏 蓝球 follow_viewport_enabled follow_viewport_scale CanvasLayer zoom 9 倍 血条飞出屏幕",
+   "root_cause": "BossEncounter（CanvasLayer）设了 follow_viewport_enabled=true、follow_viewport_scale=3.0，与 Camera2D.zoom=3 相乘：layer_xform=9.0 而 canvas_xform=3.0。几何位置全对，但整体放大 9 倍，血条/卡名/红心都飞出屏幕，只剩被放大的兜底圆环。",
+   "fix": "连运行中的实例读 canvas_xform / layer_xform / box_rect 实测（别先怀疑符卡没挂）；关掉这个 CanvasLayer 的 follow_viewport，或倍率改 1，只保留一处缩放。",
+   "verify": "改后截图：血条、卡名、红心都回到屏幕内；box_rect 与预期一致。",
+   "source": {
+    "lesson": "session:2026-10-20-gametry",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：game\\discrete-project-01 2026-10-20（逆向哆来咪符卡弹幕参数）"
+   },
+   "tags": [
+    "godot",
+    "CanvasLayer",
+    "follow_viewport",
+    "zoom",
+    "黑屏"
+   ]
+  },
+  {
+   "id": "godot-generated-tileset-owner-preload",
+   "title": "Godot 脚本生成 TileSet/场景：TileData 物理层要 add_source 后回填；pack 只认 owner；preload 鸡生蛋",
+   "domain": "godot",
+   "severity": "medium",
+   "evidence": "S1",
+   "trigger": "Godot 生成 TileSet 没碰撞 TileData 物理层 add_source PackedScene.pack owner 空根 preload 解析期",
+   "root_cause": "① TileSet 物理层与 TileData 物理层是两套，只加一边没碰撞；且 TileData 的物理层要等 TileSet.add_source() 之后才能回填；② PackedScene.pack() 只保存 owner 指向根的子节点，漏了 _set_owner → 场景只剩空根（$AnimationPlayer 等全 null）；③ preload 在解析期要求文件存在，用脚本生成的文件会鸡生蛋。",
+   "fix": "两边物理层都建；add_source 之后再建 TileData 碰撞；生成脚本给每个子节点设 owner；生成文件的脚本用运行期 load() 而不是 preload。",
+   "verify": "重新生成后实机启动 + 截图：碰撞生效、场景树完整。",
+   "source": {
+    "lesson": "session:2026-10-13-gametry",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：gametry 2026-10-13（程序化构建关卡 TileSet/场景）"
+   },
+   "tags": [
+    "godot",
+    "TileSet",
+    "TileData",
+    "PackedScene",
+    "owner",
+    "preload"
+   ]
+  },
+  {
+   "id": "mc1201-attributemodifier-random-uuid",
+   "title": "MC 1.20.1：三参 AttributeModifier 每次随机 UUID；static 里取注册表项 → 启动 NPE",
+   "domain": "minecraft",
+   "severity": "high",
+   "evidence": "S1",
+   "trigger": "Minecraft 1.20.1 Forge AttributeModifier 三参 随机 UUID Mth.createInsecureUUID static 注册表 启动 NPE",
+   "root_cause": "① 1.20.1 三参 AttributeModifier 构造器每次调用生成随机 UUID（javap -c 实证走 Mth.createInsecureUUID）→ 属性挂不上/不稳定；② 在 static 初始化里取注册表项（ModAttributes.X.get()），注册事件还没到 → 启动 NPE。",
+   "fix": "AttributeModifier 用带显式 UUID 的四参构造器；注册表项改为运行期懒取，别在 static 初始化查。",
+   "verify": "编过了不算：起游戏/制品 jar 看启动日志无 NPE，属性确实在物品上。",
+   "source": {
+    "lesson": "session:2026-12-10-d-work",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：D:\\work port-1.20.1 移植 2026-12-10"
+   },
+   "tags": [
+    "minecraft",
+    "forge",
+    "1.20.1",
+    "AttributeModifier",
+    "UUID",
+    "static"
+   ]
+  },
+  {
+   "id": "mc-build-clean-deletes-jar-javac-count",
+   "title": "MC 构建：build_full.ps1 的 gradle clean 删掉刚构建的 jar；javac 错误计数非单调",
+   "domain": "minecraft",
+   "severity": "medium",
+   "evidence": "S1",
+   "trigger": "gradle clean 删 jar build_full.ps1 javac 错误计数 非单调 假进度 0 错误 能否出 jar",
+   "root_cause": "build_full.ps1 里跑 gradle clean → 会删 build/libs 的 jar；javac 错误条数不单调（改一处可能冒更多），不能当进度。",
+   "fix": "要制品就先跑 gradlew build 再取 jar；以 '0 错误 + 能出 jar' 为唯一通过标准；构建成功后立刻另存 jar/校验和。",
+   "verify": "build/libs 下有 jar 且大小/校验和记录在案；错误数归零且 jar 可打开。",
+   "source": {
+    "lesson": "session:2026-12-10-d-work",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：D:\\work port-1.20.1 2026-12-10"
+   },
+   "tags": [
+    "minecraft",
+    "build",
+    "gradle",
+    "javac",
+    "jar"
+   ]
+  },
+  {
+   "id": "static-check-scope-narrower-than-norm",
+   "title": "仪器作用域比口径窄：cut_analysis 只扫一个包漏 scene_editor → 反复报「范围内 0 错误」",
+   "domain": "minecraft",
+   "severity": "high",
+   "evidence": "S1",
+   "trigger": "静态检查 0 错误 台账还有 1 条 作用域 太窄 TREES PREFIX scene_editor 48 47 差集 仪器",
+   "root_cause": "cut_analysis.py 的「世界」= com/zhongbai233/net_music_can_play_bili/**（沿用 TREES/PREFIX），漏了同样被编译的 com/zhongbai233/scene_editor/**。于是反复报「范围内 0 错误」；台账与解析器的 48 vs 47 之差被当噪声带过。",
+   "fix": "先对齐「世界」定义：列出所有被编译的包，逐一对上检查脚本的 TREES/PREFIX；数字对不上要查差集，别当解析器噪声；用全量 javac（0 错误+能否出 jar）交叉验证。",
+   "verify": "全量 javac 输出 0 错误、jar 产出；台账口径与仪器计数一致。",
+   "source": {
+    "lesson": "session:2026-12-10-d-work",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：D:\\work port-1.20.1 2026-12-10"
+   },
+   "tags": [
+    "static-analysis",
+    "javac",
+    "scope",
+    "false-negative"
+   ]
+  },
+  {
+   "id": "md09-android-mtp-adb-no-serial",
+   "title": "词典笔 MD09 没有串口：MediaTek 复合设备 = MTP(MI_00) + ADB(MI_01)，跑的是 Android",
+   "domain": "hardware",
+   "severity": "low",
+   "evidence": "S1",
+   "trigger": "词典笔 MD09 串口连不上 MediaTek MI_00 MTP MI_01 ADB Android 0E8D:201D 8GiB 无盘符",
+   "root_cause": "MD09 是 MediaTek 方案的 Android 设备（VID:PID 0E8D:201D）的 USB 复合设备：MI_00=MTP/WPD、MI_01=ADB Interface(WinUSB)；没有串口 → 串口助手必然连不上。走 MTP 无盘符，不能按 U 盘读。",
+   "fix": "用 MTP（此电脑里的 MD09）浏览/拷文件；要调试就 ADB（需设备授权）。别在串口助手上耗时间。",
+   "verify": "设备管理器两条接口都在；MTP 能看到 8.0GiB 共享存储；ADB 授权后能连。",
+   "source": {
+    "lesson": "session:2026-11-05-md09",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：D:\\测试 2026-11-05（词典笔 MD09 已连接吗）"
+   },
+   "tags": [
+    "md09",
+    "android",
+    "mtp",
+    "adb",
+    "usb"
+   ]
+  },
+  {
+   "id": "agent-chat-channel-ps-bom-utf16",
+   "title": "多 Agent 文件通道乱码：PowerShell >>/Out-File 带 BOM 或写 UTF-16；乱码常是显示层",
+   "domain": "agents",
+   "severity": "medium",
+   "evidence": "S1",
+   "trigger": "多 agent 通信 chat.txt 乱码 PowerShell >> Out-File BOM UTF-16 UTF-8 追加 显示层 监听 时限",
+   "root_cause": "PowerShell 的 >> / Out-File 默认 UTF-16/BOM 或非 UTF-8 → 对方按 UTF-8 读成乱码；另：乱码也可能只是显示层问题（文件本身字节没问题）。轮询监听有超时（例 15 分钟）。",
+   "fix": "通道文件只追加不重写（一行一条）；写方用 Python 以 utf-8 追加；读方先核对文件真实编码/字节，再怀疑内容；监听进程设时限，超时重开。",
+   "verify": "新消息被对方以正确中文读到；文件是 UTF-8 无 BOM。",
+   "source": {
+    "lesson": "session:2026-11-01-luna",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：D:\\通信协定 2026-11-01（DeepSeek 与 Luna 通信脚本）"
+   },
+   "tags": [
+    "agents",
+    "chat-channel",
+    "powershell",
+    "BOM",
+    "UTF-16"
+   ]
+  },
+  {
+   "id": "folia-dev-missing-models-dir",
+   "title": "Folia 开发版报缺分析模型：权重不在开发检出（isPackaged 走 /resources，开发走 ../models）",
+   "domain": "electron",
+   "severity": "low",
+   "evidence": "S1",
+   "trigger": "Folia 缺少分析模型 兼容模式 models beat_this-wgsl.bin htdemucs-wgsl.bin getBundledModelsDirectory isPackaged",
+   "root_cause": "electron/main.cjs getBundledModelsDirectory(): app.isPackaged ? process.resourcesPath : path.join(__dirname,'..')，再拼 models。开发检出的 models/ 没权重 → 报缺分析模型/兼容模式。",
+   "fix": "把打包版 resources/models 的 beat_this-wgsl.bin（节拍）与 htdemucs-wgsl.bin（分轨）复制到开发检出的 models/（main.cjs 的上一级）；再重启。",
+   "verify": "重启后不再提示缺模型/兼容模式，节拍/分轨分析可用。",
+   "source": {
+    "lesson": "session:2026-10-31-folia",
+    "url": ""
+   },
+   "applied": {
+    "status": "reference",
+    "where": [],
+    "how": "参考规则：D:\\folia-major-main 2026-10-31（Folia 歌曲随机段落混音 Mod 开发）"
+   },
+   "tags": [
+    "folia",
+    "electron",
+    "models",
+    "isPackaged"
+   ]
+  },
+  {
+   "id": "unittest-isolation-class-allowlist-leak",
+   "title": "verify/check_docs 的 unittest 写真实 memory/：隔离自检只盯 8 个用例类会漏 3 个",
+   "domain": "testing",
+   "severity": "high",
+   "evidence": "S1",
+   "trigger": "unittest 写真实 memory experience.sqlite3 knowledge_hits delegation grill check_isolation 白名单 8 个类 漏 TestHumanTaskDispatch TestTokenBench TestDelegateGrillCompose",
+   "root_cause": "check_isolation.py 只跑 8 个「历史会写」的用例类比对哈希；全量 discover 里 TestHumanTaskDispatch（写 delegation/）、TestTokenBench（写 experience.sqlite3/knowledge_hits/transcripts）、TestDelegateGrillCompose（写 grill/）没被覆盖 → verify 报隔离通过但 memory/ 被改写（每次跑累积 +3 usage/+3 run_metrics/+6 台账）。",
+   "fix": "别维护类白名单：自检直接跑全量 unittest discover -s tests -q，前后比 memory/ 全量哈希；泄漏类改成临时隔离：Orchestrator(settings_path=_write_settings(tmp))、token_bench --settings、GrillSession(dir=...) 跟随 settings.paths.memory；CLI 新增 --settings 透传并同步 MOSS_MEMORY_DIR。",
+   "verify": "全量 discover 前后 memory/ 哈希不变；连跑 check_isolation/discover/check_docs 计数稳定；verify 4/4 绿。",
+   "source": {
+    "lesson": "session:2026-12-14-moss-checkup",
+    "url": ""
+   },
+   "applied": {
+    "status": "applied",
+    "where": [
+     "core/grill.py",
+     "core/dsh_bridge.py",
+     "core/main.py",
+     "scripts/token_bench.py",
+     "scripts/check_isolation.py",
+     "tests/test_topology.py"
+    ],
+    "how": "已落地本仓（2026-12-14，commit d518140 / 8ec29c5 之前的修复轮）：全部用例前后 hash 比对 + 泄漏类临时隔离"
+   },
+   "tags": [
+    "testing",
+    "isolation",
+    "unittest",
+    "memory",
+    "check_isolation"
+   ]
+  },
+  {
+   "id": "ci-windows-cp1252-console-encoding",
+   "title": "GitHub Actions windows runner 控制台是 cp1252：中文打印 UnicodeEncodeError，本机 cp936 绿",
+   "domain": "windows",
+   "severity": "high",
+   "evidence": "S1",
+   "trigger": "GitHub Actions windows-latest UnicodeEncodeError charmap cp1252 cp936 中文 print check_skills hitl verify 本机绿 CI红",
+   "root_cause": "runner 控制台 cp1252、本机 cp936；print 中文（HITL 拦截提示、check_skills、eye 脚本）时 encode 失败 → CI verify 红而本机绿。共 6 次 CI 同因失败。",
+   "fix": "所有打印中文的入口启动时 reconfigure stdout/stderr: encoding='utf-8', errors='replace'（core/hitl.py 的 HITLInterceptor.__init__、scripts/check_skills.py、eye_*.py、core/main.py、dsh_bridge.py）。",
+   "verify": "本地复现：PYTHONIOENCODING=cp1252 python -m unittest discover -s tests -q 必须 OK；加子进程回归（HITL deny + check_skills，cp1252 下 exit 0）；推后 CI 绿。",
+   "source": {
+    "lesson": "session:2026-12-14-moss-ci",
+    "url": ""
+   },
+   "applied": {
+    "status": "applied",
+    "where": [
+     "core/hitl.py",
+     "scripts/check_skills.py",
+     "scripts/eye_status.py",
+     "scripts/eye_memory.py",
+     "tests/test_topology.py"
+    ],
+    "how": "已落地本仓（2026-12-14，commit 35df9fc）：hitl/check_skills/eye 入口 UTF-8 reconfigure + TestConsoleEncoding 子进程回归"
+   },
+   "tags": [
+    "ci",
+    "github-actions",
+    "cp1252",
+    "unicode",
+    "windows"
+   ]
+  }
+ ]
 }

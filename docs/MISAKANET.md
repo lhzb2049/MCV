@@ -23,14 +23,14 @@ python -m core.main --knowledge-stats      # 快照新鲜度 / 状态与严重�
 
 检索命中会追加到 `memory/knowledge_hits.jsonl`（有上限），用来判断哪些教训真被用上。
 
-覆盖情况（快照 2026-12-07，8 条）：
+覆盖情况（快照 2026-12-14，21 条 = 原 MisakaNet 8 条 + 会话挖掘 13 条）：
 
 | 状态 | 含义 | 条数 |
 | --- | --- | --- |
-| 已落地 | 代码已按教训修改，有测试或运行期证据 | 3 |
+| 已落地 | 代码已按教训修改，有测试或运行期证据 | 5 |
 | 已符合 | 本仓实现本来就符合，已核对 | 2 |
 | 部分落地 | 方向一致，仍有未改的同类隐患（如实记录） | 1 |
-| 参考规则 | 属于作业方式/预算口径，不是代码路径 | 2 |
+| 参考规则 | 属于作业方式/预算口径，不是代码路径 | 13 |
 
 ---
 
@@ -156,3 +156,29 @@ bundle patch 的 `id: moss-lite`（[cordis.patch.yml](../dsh-plugin/cordis.patch
 6. **同步文档**：本文件与 README 的 Phase 表。
 
 > 提交新教训回 MisakaNet 属于对外发布动作，需要人工确认后再做；本仓不会自动投稿。
+
+---
+
+## 六、会话挖掘教训（2026-12-14，13 条）
+
+从本机 110 个 DSH 会话（17 个工作区）里挖出的通用工程教训，按「教训」层沉淀（`source.lesson = session:<日期-项目>`、
+`evidence = S1`），**不进 SQLite 经验记忆、不作为记忆下发**；其中 2 条已在本仓落地（`applied`），其余 11 条为 `reference`
+（来自其他项目，不是本仓代码路径）。原始记录见 `docs/archive/2026-12-14-session-mining.md`。
+
+| id | 一句话教训 | 状态 |
+| --- | --- | --- |
+| `ps-var-case-insensitive-start-process` | PowerShell 变量名大小写不敏感：`$P` 被 `$p=Start-Process` 覆盖 → 8/9 套 `NO-RESULT` | reference |
+| `ps51-utf8-bom-stdout-encoding` | PS 5.1 把无 BOM UTF-8 `.ps1` 按 GBK 读 + 外部 stdout 中文按 GBK 解码 → 正则全失配 | reference |
+| `godot-export-enum-string-stores-whole-item` | Godot `@export_enum("中文:值")` 在 String 属性上存整条枚举项（`玩家死亡:player_died`） | reference |
+| `godot-follow-viewport-zoom-multiplies` | `follow_viewport_scale` 与 Camera zoom 相乘（3×3=9）→ 黑屏只剩蓝球 | reference |
+| `godot-generated-tileset-owner-preload` | 生成 TileSet/场景：两套物理层、`add_source` 后回填、`pack()` 只认 owner、preload 鸡生蛋 | reference |
+| `mc1201-attributemodifier-random-uuid` | MC 1.20.1 三参 `AttributeModifier` 每次随机 UUID；static 取注册表项 → 启动 NPE | reference |
+| `mc-build-clean-deletes-jar-javac-count` | `gradle clean` 删掉刚构建的 jar；javac 错误计数非单调，只认 0 错误+能出 jar | reference |
+| `static-check-scope-narrower-than-norm` | 仪器作用域比口径窄（只扫一个包）→ 反复误报 0 错误 | reference |
+| `md09-android-mtp-adb-no-serial` | 词典笔 MD09 没串口：MediaTek 复合设备 = MTP(MI_00)+ADB(MI_01)，Android 8 GiB | reference |
+| `agent-chat-channel-ps-bom-utf16` | 文件通道乱码：PS 的 `>>`/`Out-File` 带 BOM/UTF-16；乱码常是显示层 | reference |
+| `folia-dev-missing-models-dir` | Folia 开发版缺 models 权重（`!isPackaged` 走 `__dirname/..`） | reference |
+| `unittest-isolation-class-allowlist-leak` | 隔离自检别用 8 类白名单：全量 discover + memory 哈希；3 个泄漏类 | **applied**（本仓） |
+| `ci-windows-cp1252-console-encoding` | GitHub Actions windows runner 是 cp1252：中文打印 `UnicodeEncodeError`（本机 cp936 绿） | **applied**（本仓） |
+
+> 会话挖掘的教训**不等于 MisakaNet 投稿**：未提交到公共仓库（本机会话内容不对外发布）；如需投稿由人确认后再走 MCP。

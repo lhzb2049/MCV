@@ -1,4 +1,9 @@
-# 2026-12-14 会话挖掘：从 110 个 DSH 会话里采 13 条经验入经验库
+# 2026-12-14 会话挖掘：从 110 个 DSH 会话里采 13 条教训（最终下沉教训层）
+
+> **修正（Owner 指示，2026-12-14 晚）：下沉到教训，不作为下发记忆。**
+> 这 13 条已从 `memory/experience.sqlite3` 移除（id 59–71 删除，库回到 9 条），改写入
+> `agents/knowledge/misakanet.json` 教训快照（version 2，21 条 = 原 8 + 13；applied 5 / compliant 2 / partial 1 / reference 13）。
+> 见 `docs/MISAKANET.md` §六。下文“写入 SQLite id 59–71”是首轮动作，已被此次修正取代（保留作过程记录）。
 
 ## 目标与背景
 
@@ -55,3 +60,20 @@ Owner：从**其他会话**里找值得进经验库的东西。数据源 `D:\.ds
 
 - 入口：`python scripts/moss_brain.py recall "<关键词>"`；`records/2026-12-14-memory/experience.sqlite3`；
 - 可继续挖：D-work 的 MC 移植长会话、NCPB 视频、Folia 审查、CUA 测试会话等。
+
+## 二次修正：从记忆库搬到教训库（2026-12-14 晚）
+
+Owner：「下沉到教训，不作为下发记忆」。
+
+- `memory/experience.sqlite3`：删除 id 59–71 → experiences 9 / experience_meta 9 / usage_events 29 / run_metrics 25（integrity ok）；
+- `agents/knowledge/misakanet.json`：追加 13 条（id 见下表）→ entries 21，version 2，synced_at 2026-12-14T22:25+08:00；`--knowledge-stats`：applied 5 / compliant 2 / partial 1 / reference 13；
+  - applied（本仓已落地）：`unittest-isolation-class-allowlist-leak`、`ci-windows-cp1252-console-encoding`；
+  - reference（其他项目）：其余 11 条；
+  - `source.lesson="session:<日期-项目>"`、`evidence="S1"`（非 MisakaNet 投稿，未对外发布）；
+  - families 新增 `session-mining`（13 个 members）。
+- `docs/MISAKANET.md` 覆盖表更新（21 条：applied 5 / compliant 2 / partial 1 / reference 13）+ 新增 §六 会话挖掘教训表；
+- 检索验证：`--knowledge-stats` entries=21；`kb.search("PowerShell 大小写")` → `ps-var-case-insensitive-start-process`；`kb.search("cp1252")` → `ci-windows-cp1252-console-encoding`；
+- `records/2026-12-14-memory/experience.sqlite3` 同步回 9 条（README/handoff 更新）；
+- 测试：`TestMisakaNetKnowledge` 11 个 OK（require: entries>=8、id 唯一、status 合法、trigger/fix/verify 非空、applied 的 where 路径存在）。
+
+未做：未提交 MisakaNet 公共仓库（对外发布需人确认）；knowledge_hits.jsonl 仍未清；13 条仍是启发式摘要、未逐条复验。
