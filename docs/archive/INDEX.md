@@ -36,3 +36,4 @@
 | 2026-12-14 | 协作拓扑改造：Owner/Lead/Sub-lead/Eye（可被拉取） | 完成（技能与记忆后置） | [2026-12-14-collab-topology.md](2026-12-14-collab-topology.md) |
 | 2026-12-14 | Eye 记忆与经验摘要 + 仓库差异检查 | 完成（Eye 会话未实跑） | [2026-12-14-eye-memory-digest.md](2026-12-14-eye-memory-digest.md) |
 | 2026-12-14 | 本地分支与技能检查 + 审计提示词 | 完成 | [2026-12-14-branch-skill-audit.md](2026-12-14-branch-skill-audit.md) |
+| 2026-12-14 | 流程简化（AGENTS/技能/拓扑瘦身）+ 陈旧分支清理 | 完成 | [2026-12-14-process-simplify.md](2026-12-14-process-simplify.md) |
