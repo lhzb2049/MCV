@@ -222,5 +222,20 @@ class TestRepoSkillsCheck(unittest.TestCase):
         self.assertIn("stray", joined)
 
 
+class TestGrillDirOverride(unittest.TestCase):
+    def test_grill_session_dir_follows_override(self) -> None:
+        from core.grill import GrillSession
+
+        tmp = _mkdtemp(self)
+        root = tmp / "root"
+        grill_dir = tmp / "mem" / "grill"
+        session = GrillSession("隔离目录测试", root=root, dir=grill_dir)
+        session.save()
+        self.assertTrue((grill_dir / "latest.json").is_file())
+        self.assertFalse((root / "memory" / "grill").exists())
+        loaded = GrillSession.load("latest", root=root, dir=grill_dir)
+        self.assertEqual(loaded.session_id, session.session_id)
+
+
 if __name__ == "__main__":
     unittest.main()

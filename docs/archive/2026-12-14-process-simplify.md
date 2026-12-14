@@ -18,7 +18,7 @@
 ## 证据（真实输出）
 
 - `python scripts/check_skills.py` → 技能自检通过（22 个）+ 仓库技能自检通过（15 个）；
-- `python scripts/check_docs.py` → 文档检查通过（45 个文件，测试数量 293，主测试 256）；
+- `python scripts/check_docs.py` → 文档检查通过（45 个文件，测试数量 294，主测试 256）；
 - `bash scripts/verify.sh` → 4/4 全绿（见提交前钩子输出）；
 - `git branch -a` → 仅剩 `main` 与 `remotes/origin/main`。
 

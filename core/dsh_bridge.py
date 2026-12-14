@@ -327,10 +327,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.grill and task and not learn_keyword:
         answers = [item.strip() for item in args.grill_answers.split(",")] if args.grill_answers else None
         try:
+            grill_dir = _memory_base(project, args.settings) / "grill"
             if args.grill_session:
-                grill_session = GrillSession.load(args.grill_session, root=project, answers=answers)
+                grill_session = GrillSession.load(
+                    args.grill_session, root=project, dir=grill_dir, answers=answers
+                )
             else:
-                grill_session = GrillSession(task, root=project, answers=answers)
+                grill_session = GrillSession(task, root=project, dir=grill_dir, answers=answers)
             if args.grill_plan_only and answers is None:
                 # 两段式：先只出问题，宿主用 ask_user_question 弹给用户后再带答案回来
                 grill_session.save()

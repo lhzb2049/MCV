@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""隔离自检：跑一组历史上会写真实 memory 的用例，确认文件内容哈希不变。
+"""隔离自检：跑**全量**测试，确认真实 `memory/` 的内容哈希不变。
 
 背景：verify 曾在「不新增文件」层面看起来干净，但 `memory/` 里的
 experience.sqlite3 / knowledge_hits.jsonl / meta_inspection.json 等会被真实改写
-（测试没传 settings_path，走了默认仓库路径）。本脚本用内容哈希兜住这类回归。
+（测试没传 settings_path，走了默认仓库路径）。早先只盯 8 个「历史会写」的用例类，
+结果 `TestHumanTaskDispatch` / `TestTokenBench` / `TestDelegateGrillCompose`
+仍会写真实 memory（体检 2026-12-14 发现）。现在直接跑 `unittest discover`，
+任何测试写真实 memory 都会让本项失败。
 """
 
 from __future__ import annotations
@@ -14,19 +17,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-# 曾经直接写默认仓库 memory/ 的用例类；新增同类端到端用例时补进这里
-CLASSES = [
-    "tests.test_smoke.TestMisakaNetKnowledge",
-    "tests.test_smoke.TestMetaInspection",
-    "tests.test_smoke.TestLearningBridge",
-    "tests.test_smoke.TestCodeHealth",
-    "tests.test_smoke.TestDelegationBridge",
-    "tests.test_smoke.TestDelegation",
-    "tests.test_smoke.TestAutoHandoff",
-    "tests.test_smoke.TestUsageTelemetry",
-]
-
 
 def snapshot() -> dict[str, tuple[int, str]]:
     memory = ROOT / "memory"
@@ -54,7 +44,7 @@ def main() -> int:
     _utf8_stdio()
     before = snapshot()
     proc = subprocess.run(
-        [sys.executable, "-m", "unittest", *CLASSES, "-q"],
+        [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -81,7 +71,7 @@ def main() -> int:
             print(f" - 删除 {key}")
         return 1
 
-    print(f"隔离自检通过（{len(CLASSES)} 个用例类，memory/ 内容哈希未变）")
+    print("隔离自检通过（全量测试，memory/ 内容哈希未变）")
     return 0
 
 

@@ -3471,7 +3471,7 @@ class TestTokenBench(unittest.TestCase):
         tmp = _mkdtemp(self)
         proc = subprocess.run(
             [sys.executable, "scripts/token_bench.py", "--label", "t", "--provider", "mock",
-             "--out", str(tmp)],
+             "--out", str(tmp), "--settings", str(_write_settings(tmp))],
             cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -3797,7 +3797,9 @@ class TestHumanTaskDispatch(unittest.TestCase):
         from core.orchestrator import Orchestrator
         from core.types import Plan, Step
 
-        orch = Orchestrator(repo_root=ROOT, provider="mock", verbose=False, auto_hitl="deny")
+        orch = Orchestrator(
+            repo_root=ROOT, settings_path=_write_settings(tmp), provider="mock", verbose=False, auto_hitl="deny"
+        )
         delegation = Delegation(orch)
         plan = Plan(goal="部署前确认环境", steps=[
             Step(id="S1", title="查 Docker", instruction="确认 Docker 是否运行", type="human_task"),

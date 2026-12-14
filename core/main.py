@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -59,6 +60,9 @@ def _memory_path() -> Path:
 
 
 def _memory_dir() -> Path:
+    env = os.getenv("MOSS_MEMORY_DIR")
+    if env:
+        return Path(env)
     rel = "memory"
     try:
         data = json.loads((ROOT / "config/settings.json").read_text(encoding="utf-8"))
@@ -178,6 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--grill-max", type=int, default=None, help="最多问几个问题（默认取 settings.grill）")
     parser.add_argument("--budget", type=int, default=None, help="任务级 token 预算，超过即中断（0 表示不限制）")
+    parser.add_argument("--settings", default=None, metavar="PATH", help="settings.json 路径（默认 config/settings.json）")
     return parser
 
 
@@ -186,6 +191,16 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     auto_hitl = "approve" if args.yes else "deny" if args.deny else args.auto_hitl
     verbose = not args.quiet and not args.json and not args.plan_only
+    if args.settings:
+        # --settings 也要让独立技能（如 misakanet_lessons 写 knowledge_hits）跟随它的 memory 路径
+        try:
+            conf = json.loads(Path(args.settings).read_text(encoding="utf-8"))
+            mem = str((conf.get("paths") or {}).get("memory") or "")
+            if mem:
+                mp = Path(mem)
+                os.environ.setdefault("MOSS_MEMORY_DIR", str(mp if mp.is_absolute() else ROOT / mp))
+        except (OSError, json.JSONDecodeError, TypeError, AttributeError):
+            pass
 
     if args.grill_resume is not None:
         try:
@@ -204,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.heal:
         try:
-            heal_orchestrator = Orchestrator(provider="mock", verbose=False)
+            heal_orchestrator = Orchestrator(provider="mock", verbose=False, settings_path=args.settings or None)
             report = heal_orchestrator.meta.heal_code(apply=args.heal_apply)
         except LLMError as exc:
             print(f"[错误] {exc}", file=sys.stderr)
@@ -268,7 +283,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.learn:
         try:
-            learn_orchestrator = Orchestrator(provider=args.provider, auto_hitl=auto_hitl, verbose=verbose)
+            learn_orchestrator = Orchestrator(
+                provider=args.provider, auto_hitl=auto_hitl, verbose=verbose, settings_path=args.settings or None
+            )
             learning = LearningSession(learn_orchestrator)
             brief = learning.brief(args.learn, offline=args.offline)
         except LearningError as exc:
@@ -440,6 +457,7 @@ def main(argv: list[str] | None = None) -> int:
             auto_hitl=auto_hitl,
             verbose=verbose,
             budget_tokens=args.budget,
+            settings_path=args.settings or None,
         )
         if args.no_critic:
             orchestrator.critic_enabled = False

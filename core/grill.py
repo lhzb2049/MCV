@@ -277,13 +277,15 @@ class GrillSession:
         task: str = "",
         *,
         root: str | Path = ROOT,
+        dir: str | Path | None = None,
         max_questions: int = DEFAULT_MAX_QUESTIONS,
         asker: Answerer | None = None,
         answers: list[str] | None = None,
         session: dict[str, Any] | None = None,
     ) -> None:
         self.root = Path(root)
-        self.dir = self.root / "memory" / "grill"
+        # dir 显式给出时优先（dsh_bridge 用它跟随 settings.paths.memory，避免写真实 memory/grill）
+        self.dir = Path(dir) if dir else self.root / "memory" / "grill"
         self.asker = asker
         self.answers_input = list(answers or [])
         self.max_questions = int(max_questions or DEFAULT_MAX_QUESTIONS)
@@ -345,12 +347,14 @@ class GrillSession:
 
     @classmethod
     def load(cls, path: str | Path = "latest", *, root: str | Path = ROOT,
+             dir: str | Path | None = None,
              asker: Answerer | None = None, answers: list[str] | None = None) -> "GrillSession":
         base = Path(root)
+        grill_dir = Path(dir) if dir else base / "memory" / "grill"
         text = str(path or "")
         target: Path
         if text in ("latest", ""):
-            pointer = base / "memory" / "grill" / "latest.json"
+            pointer = grill_dir / "latest.json"
             if not pointer.exists():
                 raise FileNotFoundError("没有可恢复的澄清会话（memory/grill/latest.json 不存在）")
             target = Path(json.loads(pointer.read_text(encoding="utf-8"))["json"])
@@ -358,11 +362,11 @@ class GrillSession:
             # 安全：只接受会话 id（`YYYYMMDD-HHMMSS-<slug>`），拒绝任意路径读取
             if not re.fullmatch(r"\d{8}-\d{6}-[0-9a-z\u4e00-\u9fff-]+", text):
                 raise ValueError(f"非法会话 id：{text!r}（只接受 memory/grill/ 下的会话 id 或 latest）")
-            target = base / "memory" / "grill" / f"{text}.json"
+            target = grill_dir / f"{text}.json"
             if not target.exists():
                 raise FileNotFoundError(f"会话不存在：{text}")
         data = json.loads(target.read_text(encoding="utf-8"))
-        return cls(root=root, asker=asker, answers=answers, session=data)
+        return cls(root=root, dir=grill_dir, asker=asker, answers=answers, session=data)
 
     # ---------------------------------------------------------------- 收集答案
     @staticmethod

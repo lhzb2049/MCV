@@ -40,16 +40,19 @@ def _utf8_stdio() -> None:
             pass
 
 
-def run_one(name: str, task: str, *, provider: str, budget: int) -> dict:
+def run_one(name: str, task: str, *, provider: str, budget: int, settings: str | None = None) -> dict:
     started = time.perf_counter()
+    cmd = [
+        sys.executable, "-m", "core.main",
+        "--provider", provider,
+        "--budget", str(budget),
+        "--json",
+    ]
+    if settings:
+        cmd += ["--settings", settings]
+    cmd.append(task)
     proc = subprocess.run(
-        [
-            sys.executable, "-m", "core.main",
-            "--provider", provider,
-            "--budget", str(budget),
-            "--json",
-            task,
-        ],
+        cmd,
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -93,6 +96,7 @@ def main() -> int:
     parser.add_argument("--provider", default="openai", choices=["openai", "mock"])
     parser.add_argument("--budget", type=int, default=40000, help="单任务预算（默认 40000）")
     parser.add_argument("--out", default=".collab/bench", help="结果目录")
+    parser.add_argument("--settings", default=None, help="settings.json 路径（默认仓库 config/settings.json）")
     args = parser.parse_args()
 
     if args.provider == "openai" and not os.getenv("MOSS_API_KEY"):
@@ -101,7 +105,7 @@ def main() -> int:
 
     rows = []
     for name, task in SUITE:
-        row = run_one(name, task, provider=args.provider, budget=args.budget)
+        row = run_one(name, task, provider=args.provider, budget=args.budget, settings=args.settings)
         rows.append(row)
         flag = "ok" if row["ok"] else "FAIL"
         print(

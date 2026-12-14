@@ -673,7 +673,7 @@ python -m core.main --provider openai "获取本地系统信息并生成一句�
 python -m unittest discover -s tests -v
 ```
 
-**293 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py` + `tests/test_goldbach_desk.py` + `tests/test_asset_recon.py` + `tests/test_topology.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
+**294 个离线用例**（`tests/test_smoke.py` + `tests/test_negative.py` + `tests/test_goldbach_desk.py` + `tests/test_asset_recon.py` + `tests/test_topology.py`；另有 1 个 Node 插件冒烟脚本），覆盖：
 
 - 技能检索 / 两级渲染 / 未知技能纠正；
 - 按需加载闭环（首轮无详情、次轮有详情）；
