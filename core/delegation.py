@@ -28,6 +28,8 @@ DELEGATION_RULES = """你是 MOSS-Lite 主脑委派给 dsh 的子 Agent。
 2. 预算：本步骤 Token 上限见 budget_tokens，超限请提前收束。
 3. 只返回结构化结果：{"status":"ok|failed|need_human","summary":"...","data":{},"skills_used":[],"error":""}
 4. 不要伪造文件内容或命令输出；没有验证的信息标注“未验证”。
+5. 若你还要把任务拆给更下一级：调用 moss(delegate=true, parent_session="<你的委派会话 id>")，
+   再按 subagent_plan 回填；你的最终报告仍按第 3 条返回。
 """
 
 # Phase 8 任务二：向人类派发任务（Human Task Dispatch）。
@@ -95,7 +97,7 @@ class Delegation:
         self.dir = Path(base) / "delegation"
 
     # ------------------------------------------------------------------ 计划
-    def build_plan(self, task: str) -> dict[str, Any]:
+    def build_plan(self, task: str, *, parent_session: str | None = None) -> dict[str, Any]:
         # 与主链路同源：先做开工前情报，再拆解（避免委派绕开复用）
         recon = self.orch._preflight(task)
         context = self.orch._preflight_text(recon)
@@ -177,6 +179,7 @@ class Delegation:
             "working_at": None,
             "lease_until": lease_until,
             "session_id": f"dlg-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}",
+            "parent_session": (str(parent_session).strip() or None) if parent_session is not None else None,
             "task": task,
             "goal": plan.goal,
             "created_at": _now(),
@@ -653,6 +656,7 @@ class Delegation:
                     "task": str(data.get("task") or "")[:120],
                     "status": status,
                     "created_at": created,
+                    "parent_session": data.get("parent_session"),
                     "updated_at": data.get("updated_at") or created,
                     "age_hours": age_h,
                     "attempts": int(data.get("attempts") or 0),

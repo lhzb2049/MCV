@@ -33,3 +33,4 @@
 | 2026-12-11 | (b2) 核心积分 `∫₀¹e(kt)dt=δ_{k0}` 证通（零 error 零 warning）；确认 (b) 路线无根本障碍，主定理剩 150–250 行 | 完成（基础通，主定理未写） | [2026-12-11-goldbach-b2-core-integral.md](2026-12-11-goldbach-b2-core-integral.md) |
 | 2026-12-12 | polylog 短窗题收口：b1 右锚定接线 / 闸门 0（δ=1、闭式 Vc）/ 平台资产盘点（53k .lean，发现已有解析数论库）/ B 判决不可证（纯筛 ≤1.5%，需 15%）/ release + 发诊断 | 完成（题已交回） | [2026-12-12-goldbach-polylog-close.md](2026-12-12-goldbach-polylog-close.md) |
 | 2026-12-12 | 技能治理：否决登记 + 技能自检 + 子代理首行规则 | 完成（AGENTS 指针待补） | [2026-12-12-skill-governance.md](2026-12-12-skill-governance.md) |
+| 2026-12-14 | 协作拓扑改造：Owner/Lead/Sub-lead/Eye（可被拉取） | 完成（技能与记忆后置） | [2026-12-14-collab-topology.md](2026-12-14-collab-topology.md) |

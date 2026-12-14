@@ -124,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--grill-answers", default="", help="逗号分隔的澄清答案：序号 / 空 / ?")
     parser.add_argument("--delegations", action="store_true", help="列出委派台账（planned/closed/expired）")
     parser.add_argument("--delegate-plan", action="store_true", help="只输出原生派生计划（不执行）")
+    parser.add_argument("--parent-session", default="", help="上级委派会话 id（嵌套委派时写入台账）")
     parser.add_argument("--delegate-start", default="", help="把委派会话标记为 working（写租约）")
     parser.add_argument("--delegate-session", default="", help="原生派生会话 id")
     parser.add_argument("--delegate-results", default="", help="子 Agent 报告 JSON 或 @file")
@@ -389,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             delegate = Delegation(delegate_orchestrator)
             delegate.dir = _delegation_dir(project, args.settings)
-            payload = delegate.build_plan(task)
+            payload = delegate.build_plan(task, parent_session=args.parent_session or None)
         except LLMError as exc:
             emit({"type": "error", "error": "llm_config", "detail": str(exc)})
             return 4

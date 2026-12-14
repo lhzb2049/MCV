@@ -411,6 +411,7 @@ function runMoss(args, exec, cfg, approval, llm, defaultModel) {
   const delegate = Boolean(args.delegate)
   const delegateSession = String(args.delegate_session ?? '').trim()
   const delegateResults = String(args.delegate_results ?? '').trim()
+  const parentSession = String(args.parent_session ?? '').trim()
 
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(
@@ -432,6 +433,7 @@ function runMoss(args, exec, cfg, approval, llm, defaultModel) {
         ...(delegate && !delegateSession ? ['--delegate-plan'] : []),
         ...(delegateSession ? ['--delegate-session', delegateSession] : []),
         ...(delegateResults ? ['--delegate-results', delegateResults] : []),
+        ...(parentSession ? ['--parent-session', parentSession] : []),
       ],
       {
         cwd: cfg.projectDir,
@@ -984,6 +986,10 @@ function mossTool(cfg, approval, llm, defaultModel) {
         delegate_results: {
           type: 'string',
           description: 'JSON array of child reports [{id,status,summary,data,skills_used,error}] matched to step ids.',
+        },
+        parent_session: {
+          type: 'string',
+          description: 'Only when this delegated subagent itself delegates further: the parent delegation session id, recorded in the ledger for the observer.',
         },
         grill_session: {
           type: 'string',

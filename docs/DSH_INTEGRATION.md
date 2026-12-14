@@ -240,6 +240,9 @@ moss(task=同上, delegate=true, delegate_session="dlg-…",
      # status 词表：ok / done / completed / success / passed 均视为成功（会归一成 ok）
      #             failed / error → failed；need_human / input_required → 需人类
      # 用错词（例如只写 completed 而 MOSS 不认）曾导致「代码已修好但委派判 failed」
+     # 嵌套委派（Sub-lead 再拆）：moss(task=…, delegate=true, parent_session="dlg-父会话")
+     #   台账写入 parent_session，moss_delegations 列表可见；观察者据此建树
+     # 只读观察者（Eye）快照：docs/COLLAB_TOPOLOGY.md（scripts/eye_status.py → memory/eye/status.json）
 → Critic 审查通过后写入 SQLite 经验库
 ```
 
