@@ -20,7 +20,7 @@
 
 - `python -m unittest tests.test_topology -v` → `Ran 3 tests … OK`；
 - `bash scripts/verify.sh`（工作树，含并行 goldbach 批次的 288 用例）→ 4/4 全绿：
-  291 用例 OK、插件冒烟 56 项、`文档检查通过（40 个文件，测试数量 291，主测试 256）`、技能 22 个、隔离自检通过；
+  293 用例 OK、插件冒烟 56 项、`文档检查通过（40 个文件，测试数量 293，主测试 256）`、技能 22 个、隔离自检通过；
 - HEAD 干净基线口径：259 + 3 = 262 用例（`AGENTS.md`/`README.md`/`docs/VERIFY.md` 按 HEAD 干净版本同步）。
 
 ## 未做 / 未验证 / 风险

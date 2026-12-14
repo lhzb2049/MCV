@@ -35,3 +35,4 @@
 | 2026-12-12 | 技能治理：否决登记 + 技能自检 + 子代理首行规则 | 完成（AGENTS 指针待补） | [2026-12-12-skill-governance.md](2026-12-12-skill-governance.md) |
 | 2026-12-14 | 协作拓扑改造：Owner/Lead/Sub-lead/Eye（可被拉取） | 完成（技能与记忆后置） | [2026-12-14-collab-topology.md](2026-12-14-collab-topology.md) |
 | 2026-12-14 | Eye 记忆与经验摘要 + 仓库差异检查 | 完成（Eye 会话未实跑） | [2026-12-14-eye-memory-digest.md](2026-12-14-eye-memory-digest.md) |
+| 2026-12-14 | 本地分支与技能检查 + 审计提示词 | 完成 | [2026-12-14-branch-skill-audit.md](2026-12-14-branch-skill-audit.md) |

@@ -193,5 +193,34 @@ class TestEyeMemoryDigest(unittest.TestCase):
         self.assertNotIn("status: old", raw)
 
 
+class TestRepoSkillsCheck(unittest.TestCase):
+    def test_repo_skills_check_passes(self) -> None:
+        import check_skills
+
+        total, problems = check_skills.check_repo_skills(ROOT)
+        self.assertEqual(problems, [], problems)
+        self.assertEqual(total, 15)
+
+    def test_repo_skills_check_flags_missing_and_unregistered(self) -> None:
+        import check_skills
+
+        tmp = _mkdtemp(self)
+        (tmp / "skills").mkdir()
+        entry = {
+            "name": "ghost", "title": "t", "summary": "s", "tags": ["x"],
+            "risk": "low", "module": "skills.ghost", "entry": "run", "params": {},
+            "example": {"type": "skill_call"},
+        }
+        (tmp / "skills" / "skill_registry.json").write_text(
+            json.dumps({"skills": [entry]}), encoding="utf-8"
+        )
+        (tmp / "skills" / "stray.py").write_text("def run(p):\n    return {}\n", encoding="utf-8")
+        total, problems = check_skills.check_repo_skills(tmp)
+        self.assertEqual(total, 1)
+        joined = " | ".join(problems)
+        self.assertIn("ghost", joined)
+        self.assertIn("stray", joined)
+
+
 if __name__ == "__main__":
     unittest.main()
