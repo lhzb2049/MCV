@@ -218,7 +218,16 @@ def _atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     cwd = Path.cwd()
     parser = argparse.ArgumentParser(description="生成 Eye 记忆与经验摘要（moss-eye-memory-v1，只读）")
     parser.add_argument("--memory-db", default=str(cwd / "memory" / "experience.sqlite3"))

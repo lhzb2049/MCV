@@ -38,3 +38,4 @@
 | 2026-12-14 | 本地分支与技能检查 + 审计提示词 | 完成 | [2026-12-14-branch-skill-audit.md](2026-12-14-branch-skill-audit.md) |
 | 2026-12-14 | 流程简化（AGENTS/技能/拓扑瘦身）+ 陈旧分支清理 | 完成 | [2026-12-14-process-simplify.md](2026-12-14-process-simplify.md) |
 | 2026-12-14 | 体检修复：测试不再写真实 memory/，隔离自检改全量 | 完成（F2 未做） | [2026-12-14-checkup-fix-isolation.md](2026-12-14-checkup-fix-isolation.md) |
+| 2026-12-14 | 修复 CI：cp1252 控制台下中文输出 UnicodeEncodeError | 完成（待 Actions 验证） | [2026-12-14-ci-cp1252-fix.md](2026-12-14-ci-cp1252-fix.md) |

@@ -38,7 +38,7 @@
 | `test_submit_blocked_by_rule` | **HITL 拒绝后一次子进程都不起**（用 marker 文件判定，不靠返回值） |
 | `test_readonly_action_not_blocked` | 只读动作不被高危规则误伤 |
 
-`bash scripts/verify.sh` 全绿：**294 个用例**（当时为原 259 + 新增 17 = 276；2026-12-12 追加 `asset_recon` 技能的 9 个用例后基线升至 285），文档计数已同步。
+`bash scripts/verify.sh` 全绿：**296 个用例**（当时为原 259 + 新增 17 = 276；2026-12-12 追加 `asset_recon` 技能的 9 个用例后基线升至 285），文档计数已同步。
 
 ## 三、压测真实结果
 

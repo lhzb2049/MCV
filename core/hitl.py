@@ -85,6 +85,15 @@ class Decision:
         }
 
 
+def _ensure_utf8_stdio() -> None:
+    """Windows 控制台 / CI（cp1252、cp936）打印中文不应把审批输出弄崩。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
 class HITLInterceptor:
     def __init__(
         self,
@@ -97,6 +106,7 @@ class HITLInterceptor:
         asker: Callable[[HitlRule, str, dict[str, Any]], Decision] | None = None,
     ) -> None:
         self.rules_path = Path(rules_path)
+        _ensure_utf8_stdio()
         if auto is not None:
             raw_auto = str(auto).strip().lower()
         elif asker is not None:

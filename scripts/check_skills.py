@@ -29,6 +29,14 @@ MIN_DESCRIPTION = 20
 PLACEHOLDERS = ("TODO", "FIXME", "TBD", "<placeholder>", "填写这里", "待填")
 
 
+def _utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
 def default_skills_dir() -> Path:
     override = os.environ.get("MOSS_SKILLS_DIR")
     if override:
@@ -143,6 +151,7 @@ def check_repo_skills(repo_root: Path) -> tuple[int, list[str]]:
 
 
 def main() -> int:
+    _utf8_stdio()
     parser = argparse.ArgumentParser(description="技能包自检（只读）")
     parser.add_argument("--dir", default=str(default_skills_dir()), help="技能目录（默认 $DSH_HOME/skills）")
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)

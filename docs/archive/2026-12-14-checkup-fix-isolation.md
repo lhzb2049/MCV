@@ -17,8 +17,8 @@ Owner（lead）独立复现确认：一次全量 discover 使 usage_events 819�
 | token_bench 透传 | `scripts/token_bench.py` | 新增 `--settings PATH`，透传给 `core.main` |
 | 测试隔离 | `tests/test_smoke.py` | `TestHumanTaskDispatch` 用 `_write_settings(tmp)`；`TestTokenBench` 传 `--settings`；`TestDelegateGrillCompose` 由 bridge 修复后自然隔离 |
 | 隔离自检全量化 | `scripts/check_isolation.py` | 不再维护 8 个类白名单，直接跑 `unittest discover -s tests -q` 前后比对 `memory/` 内容哈希；输出「隔离自检通过（全量测试，memory/ 内容哈希未变）」 |
-| 回归测试 | `tests/test_topology.py` | +1：`GrillSession(dir=…)` 覆盖目录生效且不落 root/memory/grill → 294 用例 |
-| 文档 | `docs/VERIFY.md`、`README.md`、`AGENTS.md`、归档计数 | 294 用例；隔离自检描述改为全量测试；verify 用时 ~60s |
+| 回归测试 | `tests/test_topology.py` | +1：`GrillSession(dir=…)` 覆盖目录生效且不落 root/memory/grill → 296 用例 |
+| 文档 | `docs/VERIFY.md`、`README.md`、`AGENTS.md`、归档计数 | 296 用例；隔离自检描述改为全量测试；verify 用时 ~60s |
 
 ## 证据（真实输出）
 
@@ -27,7 +27,7 @@ Owner（lead）独立复现确认：一次全量 discover 使 usage_events 819�
   `TestHumanTaskDispatch`、`TestTokenBench`、`TestDelegateGrillCompose`；
 - 修复后：`python scripts/check_isolation.py` → `隔离自检通过（全量测试，memory/ 内容哈希未变）`；
   连续跑 check_isolation / discover / check_docs / 插件冒烟 后计数保持 `{experiences:58, usage_events:825, run_metrics:812}`、ledger 1286 不变；
-- `bash scripts/verify.sh` → 4/4 全绿：`Ran 294 tests … OK`、插件 56、文档 46 文件、技能 22+15、隔离自检全量通过。
+- `bash scripts/verify.sh` → 4/4 全绿：`Ran 296 tests … OK`、插件 56、文档 46 文件、技能 22+15、隔离自检全量通过。
 
 ## 未做 / 未验证 / 风险
 

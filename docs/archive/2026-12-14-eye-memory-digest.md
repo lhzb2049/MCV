@@ -26,7 +26,7 @@
   （异常即 `handoff_duplicate_frontmatter`：`memory/handoff.md` 有 4 条 `---`）；
 - 修 `HandoffStore.write` 并清理现有 handoff 后重跑：`anomalies=0`；
 - `python -m unittest tests.test_topology -v` → `Ran 6 tests … OK`；
-- `bash scripts/verify.sh`：4/4 全绿，`Ran 294 tests`、插件冒烟 56 项、文档 41 文件、技能 22 个、隔离自检通过。
+- `bash scripts/verify.sh`：4/4 全绿，`Ran 296 tests`、插件冒烟 56 项、文档 41 文件、技能 22 个、隔离自检通过。
 
 ## 未做 / 未验证 / 风险
 

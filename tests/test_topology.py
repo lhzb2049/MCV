@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -235,6 +237,36 @@ class TestGrillDirOverride(unittest.TestCase):
         self.assertFalse((root / "memory" / "grill").exists())
         loaded = GrillSession.load("latest", root=root, dir=grill_dir)
         self.assertEqual(loaded.session_id, session.session_id)
+
+
+class TestConsoleEncoding(unittest.TestCase):
+    """CI 的 Windows runner 控制台是 cp1252：中文输出不能把审批/技能自检弄崩。"""
+
+    def _env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "cp1252"
+        env.pop("PYTHONUTF8", None)
+        return env
+
+    def test_hitl_output_survives_cp1252(self) -> None:
+        code = (
+            "from core.hitl import HITLInterceptor\n"
+            "g = HITLInterceptor('agents/HITL_RULES.md', auto='deny')\n"
+            "d = g.require('send_email', {'to': 'a@b.c'})\n"
+            "assert not d.approved\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code], cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=self._env(), timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_check_skills_output_survives_cp1252(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "scripts/check_skills.py"], cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=self._env(), timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":

@@ -22,13 +22,13 @@ bash scripts/verify.sh
 
 ```
 == 1/4 Python 单元测试 ==
-Ran 294 tests in 24.3s
+Ran 296 tests in 24.3s
 OK
 == 2/4 dsh 插件冒烟（Node） ==
 ...
 all plugin smoke checks passed
 == 3/4 文档漂移检查 ==
-文档检查通过（47 个文件，测试数量 294，主测试 256）
+文档检查通过（48 个文件，测试数量 296，主测试 256）
 == 4/4 隔离自检（memory 内容哈希） ==
 隔离自检通过（全量测试，memory/ 内容哈希未变）
 ✅ 全部通过
@@ -37,7 +37,7 @@ all plugin smoke checks passed
 也可以分开跑：
 
 ```bash
-python -m unittest discover -s tests -v      # 294 个用例
+python -m unittest discover -s tests -v      # 296 个用例
 node dsh-plugin/test/tool_smoke.mjs          # 56 项 PASS
 python scripts/check_docs.py                 # 链接/代码路径/计数/归档索引
 python scripts/check_isolation.py            # 内容哈希兜底：全量测试不写真实 memory
@@ -55,7 +55,7 @@ git config core.hooksPath .githooks
 钩子就是 `bash scripts/verify.sh`；不想跑时用 `git commit --no-verify`（仅限明确知道风险时）。
 CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scripts/verify.sh`）。
 
-**这 294 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py` + `tests/test_goldbach_desk.py` + `tests/test_asset_recon.py` + `tests/test_topology.py`）：
+**这 296 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py` + `tests/test_goldbach_desk.py` + `tests/test_asset_recon.py` + `tests/test_topology.py`）：
 
 | 测试类 | 验证点 |
 | --- | --- |

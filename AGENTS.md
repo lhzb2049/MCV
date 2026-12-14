@@ -19,7 +19,7 @@
 ## 3. 改之后（唯一硬门禁）
 
 ```bash
-bash scripts/verify.sh          # Python 294 个用例 + 插件冒烟 + 文档/技能 + 隔离自检，必须全绿
+bash scripts/verify.sh          # Python 296 个用例 + 插件冒烟 + 文档/技能 + 隔离自检，必须全绿
 ```
 
 - 新行为带测试（正向 + 负样本）；文档同步（`README.md`、`docs/VERIFY.md`、`docs/DSH_INTEGRATION.md`）。
