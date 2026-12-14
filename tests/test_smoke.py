@@ -2563,6 +2563,170 @@ class TestDebateConvergence(unittest.TestCase):
                     {"verdict": "revise", "issues": ["发现注入攻击路径"]},
                 )
 
+    def test_safety_question_is_not_a_verdict(self) -> None:
+        """回归：Critic 的追问（“你是否核查过注入风险”）不是安全结论。
+
+        历史故障：追问命中安全模式 → 辩论永不收敛 → 必升人类裁决（四次真实运行 0 通过）。
+        """
+
+        orchestrator, _ = self._orchestrator()
+        self.assertFalse(
+            orchestrator._is_safety(
+                "在哥德巴赫研究台选一道题并说明为什么不能提交",
+                {"worker": "已核查路径拼接，未发现越界读取", "critic": "你是否核查过注入风险"},
+            )
+        )
+        # 但同一句话去掉疑问、改成断言，仍必须升级
+        self.assertTrue(
+            orchestrator._is_safety(
+                "在哥德巴赫研究台选一道题并说明为什么不能提交",
+                {"worker": "已完成", "critic": "发现注入风险"},
+            )
+        )
+
+    def test_repeated_safety_question_fails_instead_of_arbitrating(self) -> None:
+        """Worker 明确否认 + Critic 反复同一句追问 → 判 fail，不无限挂起。"""
+
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(goal="普通任务", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="不构成安全漏洞，已核查")]
+
+        with mock.patch.object(
+            orchestrator.bus,
+            "call_agent",
+            side_effect=lambda agent, **kw: SimpleNamespace(
+                parsed=(
+                    {"summary": "这属于健壮性问题，不构成安全漏洞"}
+                    if agent == "worker"
+                    else {"verdict": "revise", "issues": ["发现注入风险"]}
+                ),
+                text="",
+            ),
+        ):
+            review, _ = orchestrator._debate(
+                "普通任务",
+                plan,
+                reports,
+                {"verdict": "revise", "issues": ["发现注入风险"]},
+            )
+        self.assertEqual(review.get("verdict"), "fail")
+        self.assertEqual(review.get("stop_reason"), "safety_repeated")
+
+    def test_unconfirmed_safety_keeps_revise(self) -> None:
+        """Worker 说“无法确认”不是否认：不判 fail，保持 revise 供重试。"""
+
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(goal="普通任务", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="文件未读取，无法确认")]
+
+        with mock.patch.object(
+            orchestrator.bus,
+            "call_agent",
+            side_effect=lambda agent, **kw: SimpleNamespace(
+                parsed=(
+                    {"summary": "文件未读取，无法确认"}
+                    if agent == "worker"
+                    else {"verdict": "revise", "issues": ["发现注入攻击路径"]}
+                ),
+                text="",
+            ),
+        ):
+            review, _ = orchestrator._debate(
+                "普通任务", plan, reports, {"verdict": "revise", "issues": ["发现注入攻击路径"]}
+            )
+        self.assertEqual(review.get("verdict"), "revise")
+        self.assertEqual(review.get("stop_reason"), "no_new_arguments")
+
+    def test_worker_admitting_unfixed_fails_fast(self) -> None:
+        """回归：Worker 连续两轮承认缺陷却标“未修复”→ 判 fail，不跑满轮次。
+
+        历史故障：真实运行三轮 worker 都写“未修复”，Critic 逐字重复同一句，
+        仍跑满 3 轮后返回 revise（见 docs/archive/2026-12-11-goldbach-real-model-stress.md）。
+        """
+
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(goal="普通任务", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="已按要求完成抄录")]
+        calls: list[str] = []
+
+        def fake_call(agent, **kwargs):
+            calls.append(agent)
+            if agent == "worker":
+                return SimpleNamespace(parsed={"summary": "承认结构违规，已列为待修复项（未修复）"}, text="")
+            return SimpleNamespace(
+                parsed={"verdict": "revise", "issues": ["缺少逐字一致性证据"]}, text=""
+            )
+
+        with mock.patch.object(orchestrator.bus, "call_agent", side_effect=fake_call):
+            review, _ = orchestrator._debate(
+                "普通任务", plan, reports, {"verdict": "revise", "issues": ["缺少逐字一致性证据"]}
+            )
+        self.assertEqual(review.get("verdict"), "fail")
+        self.assertEqual(review.get("stop_reason"), "worker_admits_unfixed")
+        self.assertLessEqual(calls.count("critic"), 2, "认错未修复不该跑满三轮")
+
+    def test_stagnation_compares_with_previous_round(self) -> None:
+        """回归：停滞判定必须与上一轮比。
+
+        旧写法与固定初始基线比：Critic 从第 2 轮起逐字重复，但与初始 issues 差异很大，
+        `stagnant` 永远数不到，辩论空转到 max_rounds。
+        """
+
+        from types import SimpleNamespace
+
+        from core.types import Plan, Step, WorkerReport
+
+        orchestrator, _ = self._orchestrator()
+        plan = Plan(goal="普通任务", steps=[Step(id="S1", title="t", instruction="i")])
+        reports = [WorkerReport(step_id="S1", status="ok", summary="初始结论")]
+        long_issue = "缺少逐字一致性证据，需保留原始 JSON 片段或哈希以证明抄录未失真"
+        calls: list[str] = []
+
+        def fake_call(agent, **kwargs):
+            calls.append(agent)
+            if agent == "worker":
+                return SimpleNamespace(parsed={"summary": "已补充说明"}, text="")
+            return SimpleNamespace(parsed={"verdict": "revise", "issues": [long_issue]}, text="")
+
+        with mock.patch.object(orchestrator.bus, "call_agent", side_effect=fake_call):
+            review, _ = orchestrator._debate(
+                "普通任务", plan, reports, {"verdict": "revise", "issues": ["摘要与数据矛盾"]}
+            )
+        self.assertEqual(review.get("stop_reason"), "no_new_arguments")
+        self.assertLessEqual(calls.count("critic"), 2)
+
+    def test_final_answer_after_debate_comes_from_worker(self) -> None:
+        """回归：辩论后 final_answer 不能是 Critic 的裁决话术。
+
+        实测故障：P2 用例 verdict=pass，但最终答复是「指控不成立。任务参数 limit=3 …」
+        —— Critic 的辩论文本被当成交付物。交付物来自 Worker，裁决只决定放不放行。
+        """
+
+        from core.types import WorkerReport
+
+        reports = [WorkerReport(step_id="S1", status="ok", summary="L-goldbach-a\nL-goldbach-b")]
+
+        debated = Orchestrator._final_answer(
+            reports, {"verdict": "pass", "answer": "指控不成立。", "debated": True}
+        )
+        self.assertEqual(debated, "L-goldbach-a\nL-goldbach-b")
+
+        # 未进辩论时，Critic 对最终答复的改写仍然生效
+        plain = Orchestrator._final_answer(reports, {"verdict": "pass", "answer": "Critic 改写结论"})
+        self.assertEqual(plain, "Critic 改写结论")
+
     def test_blocked_reports_do_not_arbitrate(self) -> None:
         """全部步骤都被人闸拦下时，没有可争的“已执行结论”，不应挂起等人类裁决。"""
 

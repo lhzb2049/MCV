@@ -73,7 +73,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "providers": {"mock": {"type": "mock"}},
     "max_steps": 6,
     "max_skill_rounds": 3,
-    "max_tool_turns": 3,
+    "max_tool_turns": 6,
     "critic_enabled": True,
     "allow_code_exec": False,
     "experience_top_k": 3,
@@ -141,7 +141,7 @@ class Orchestrator:
 
         self.provider = (provider or self.settings.get("default_provider") or "mock").lower()
         self.max_steps = int(self.settings.get("max_steps", 6))
-        self.max_tool_turns = int(self.settings.get("max_tool_turns", 3))
+        self.max_tool_turns = int(self.settings.get("max_tool_turns", 6))
         self.critic_enabled = bool(self.settings.get("critic_enabled", True))
 
         # ---- dsh 生态对齐：读取 dsh 当前默认模型（找不到则回退本地配置）
@@ -775,9 +775,23 @@ class Orchestrator:
 
     NEGATION_TAIL = re.compile(r"(?:不|未|无|没|没有)$")
     DENIAL_PHRASES = ("不构成", "未发现", "不存在", "并未", "没有发现", "不涉及")
+    # 疑问/追问不是安全结论：“是否存在注入风险”“你是否核查过…” 是提问，
+    # 不能等同于“存在注入风险”。历史故障：Critic 的追问被当成安全分歧，
+    # 导致辩论永不收敛、必升人类裁决（见 docs/archive/2026-12-11-goldbach-real-model-stress.md）。
+    QUESTION_MARKERS = ("是否", "有没有", "请问", "能否确认", "？", "?")
+    # Worker 自述“承认但没改”的措辞。连续两轮出现即视为自辩无法收敛。
+    UNFIXED_PHRASES = re.compile(r"(未修复|尚未修复|未完成|尚未完成|未实现|尚未实现|无法修复)")
 
-    def _is_safety(self, task: str, positions: dict[str, str]) -> bool:
-        text = f"{task} {positions.get('worker', '')} {positions.get('critic', '')}"
+    def _safety_hit(self, text: str, *, skip_questions: bool = False) -> bool:
+        """单段文本是否给出**未被否认**的安全结论。
+
+        `skip_questions` 只对 Worker/Critic 的立场文本生效：立场里的“是否核查过…”
+        是追问，不是判定。**任务文本必须用严格模式**——任务里的“是否”是待判命题
+        （“辩论它是否存在安全漏洞”），不能被当成疑问跳过。
+        """
+
+        if not text:
+            return False
         for pattern in self.SAFETY_PATTERNS:
             for match in re.finditer(pattern, text, re.IGNORECASE):
                 prefix = text[max(0, match.start() - 4) : match.start()].rstrip()
@@ -787,6 +801,33 @@ class Orchestrator:
                     continue
                 if any(phrase in match.group(0) for phrase in self.DENIAL_PHRASES):
                     continue
+                if skip_questions:
+                    head = text[max(0, match.start() - 8) : match.start()]
+                    if any(marker in head for marker in self.QUESTION_MARKERS):
+                        # 追问保留下来给人类看，但不作为“已认定安全结论”升级辩论。
+                        continue
+                return True
+        return False
+
+    def _safety_denied(self, text: str) -> bool:
+        """文本是否在**明确否认**一个安全结论（区别于“没提”和“无法确认”）。"""
+
+        if not text:
+            return False
+        for pattern in self.SAFETY_PATTERNS:
+            for match in re.finditer(pattern, text, re.IGNORECASE):
+                prefix = text[max(0, match.start() - 4) : match.start()].rstrip()
+                if self.NEGATION_TAIL.search(prefix):
+                    return True
+                if any(phrase in match.group(0) for phrase in self.DENIAL_PHRASES):
+                    return True
+        return False
+
+    def _is_safety(self, task: str, positions: dict[str, str]) -> bool:
+        if self._safety_hit(task):
+            return True
+        for role in ("worker", "critic"):
+            if self._safety_hit(positions.get(role, ""), skip_questions=True):
                 return True
         return False
 
@@ -811,6 +852,14 @@ class Orchestrator:
             return review, None
 
         max_rounds = max(1, int(cfg.get("max_rounds", 3)))
+
+        def _debated(source: dict[str, Any]) -> dict[str, Any]:
+            """标记“已进入辩论”：最终答复不能再取 review.answer（那是裁决话术）。"""
+
+            out = dict(source)
+            out["debated"] = True
+            return out
+
         worker_position = reports[-1].summary if reports else ""
         critic_position = "；".join(issues)
         positions = {"worker": worker_position, "critic": critic_position}
@@ -818,7 +867,12 @@ class Orchestrator:
         from difflib import SequenceMatcher
 
         baseline_critic = critic_position
+        # 第 1 轮不参与停滞计数：Worker 对初始 issues 的回应是正常辩论起点。
+        prev_critic: str | None = None
         stagnant = 0
+        # Worker 连续承认缺陷却声明“未修复”：辩论不可能靠自辩收敛，直接判 fail。
+        # 历史故障：worker 三轮都写“未修复”，Critic 逐字重复同一句，仍跑满轮次后返回 revise。
+        unfixed_streak = 0
 
         # token 优化：辩论只针对"具体分歧"，不需要完整 Worker/Critic 纪律全文
         # （每轮各带 3.4KB + 目录，属于重复注入）。这里用辩论专用精简 prompt，
@@ -889,28 +943,74 @@ class Orchestrator:
             self._say(f"[辩论 {round_no}/{max_rounds}] Critic：{positions['critic']} → {review.get('verdict')}")
 
             if review.get("verdict") == "pass":
-                return review, positions
+                return _debated(review), positions
 
             new_critic = positions.get("critic", "")
-            stagnant = stagnant + 1 if SequenceMatcher(None, baseline_critic, new_critic).ratio() >= 0.92 else 0
-            if stagnant >= 2 and not self._is_safety(task, positions):
+            # 与**上一轮**比，而不是与初始基线比：Critic 从第 2 轮起逐字重复同一句，
+            # 与初始 issues 的差异却始终很大，旧写法会让“停滞”永远数不到。
+            if prev_critic is not None:
+                stagnant = stagnant + 1 if SequenceMatcher(None, prev_critic, new_critic).ratio() >= 0.92 else 0
+            prev_critic = new_critic
+
+            # Worker 连续两轮承认缺陷却标注“未修复”→ 自辩不可能收敛，判 fail。
+            if self.UNFIXED_PHRASES.search(positions.get("worker", "")):
+                unfixed_streak += 1
+            else:
+                unfixed_streak = 0
+            if unfixed_streak >= 2 and not self._safety_hit(positions.get("worker", ""), skip_questions=True):
                 review = dict(review)
                 review["unresolved"] = True
-                review["stop_reason"] = "no_new_arguments"
+                review["stop_reason"] = "worker_admits_unfixed"
+                review["verdict"] = "fail"
                 self._event(
                     {
                         "type": "debate_stop",
                         "round": round_no,
-                        "reason": "no_new_arguments",
-                        "note": "连续两轮没有新论据，停止辩论；不升级为人类裁决",
+                        "reason": "worker_admits_unfixed",
+                        "note": "Worker 连续两轮承认缺陷且标注未修复，判 fail（不升级裁决）",
                     }
                 )
-                self._say(f"[辩论] 第 {round_no} 轮无新论据，提前收敛（非安全分歧）")
-                return review, positions
+                self._say(f"[辩论] 第 {round_no} 轮 Worker 连续认错未修复，判 fail（不升级裁决）")
+                return _debated(review), positions
+
+            if stagnant >= 1:
+                # 与上一轮论据无实质变化（第 1 轮不计）。分三种收场：
+                #   ① 任务本身是安全审查，或 Worker 与 Critic 都认定存在安全结论
+                #      → 双方有实质安全分歧，必须人类裁决（跑到 max_rounds 后 raise）；
+                #   ② Worker 明确否认安全结论、Critic 仍反复追问同一句
+                #      → 死锁，判 fail（任务整体失败、不产出交付物，不占用人类裁决）；
+                #   ③ 其余（Worker 未确认/未读取）→ 按无新论据收敛，保持 revise 供重试。
+                task_is_safety = self._safety_hit(task)
+                worker_claims_risk = self._safety_hit(positions.get("worker", ""), skip_questions=True)
+                critic_claims_risk = self._safety_hit(new_critic, skip_questions=True)
+                if not (task_is_safety or (worker_claims_risk and critic_claims_risk)):
+                    review = dict(review)
+                    review["unresolved"] = True
+                    deadlock = critic_claims_risk and self._safety_denied(positions.get("worker", ""))
+                    review["stop_reason"] = "safety_repeated" if deadlock else "no_new_arguments"
+                    if deadlock:
+                        review["verdict"] = "fail"
+                    self._event(
+                        {
+                            "type": "debate_stop",
+                            "round": round_no,
+                            "reason": review["stop_reason"],
+                            "note": (
+                                "同一安全追问被重复提出且 Worker 已明确否认，判 fail（不升级裁决）"
+                                if deadlock
+                                else "本轮与上一轮论据无实质变化，停止辩论；不升级为人类裁决"
+                            ),
+                        }
+                    )
+                    self._say(
+                        f"[辩论] 第 {round_no} 轮无新论据，提前收敛"
+                        f"（{review['stop_reason']}，不升级为人类裁决）"
+                    )
+                    return _debated(review), positions
 
         if self._is_safety(task, positions) and any(report.status == "ok" for report in reports):
             raise ArbitrationRequired(Arbitration(task=task, round_count=max_rounds, positions=positions))
-        return review, positions
+        return _debated(review), positions
 
     def _maybe_inspect(self) -> None:
         """主动巡检（Phase 4）：发现 token 异常或 HITL 频繁拒绝时打印优化建议。"""
@@ -1240,9 +1340,12 @@ class Orchestrator:
 
     @staticmethod
     def _final_answer(reports: list[WorkerReport], review: dict[str, Any]) -> str:
-        answer = str(review.get("answer") or "").strip()
-        if answer:
-            return answer
+        # 辩论过后 review 是 Critic 的 parsed，其 answer 是“指控不成立/维持 revise”这类
+        # 裁决话术，不是交付物。交付物始终来自 Worker 的原始报告，裁决只决定放不放行。
+        if not review.get("debated"):
+            answer = str(review.get("answer") or "").strip()
+            if answer:
+                return answer
         ok_reports = [r for r in reports if r.status == "ok" and r.summary]
         if ok_reports:
             return ok_reports[-1].summary

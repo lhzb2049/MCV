@@ -13,7 +13,7 @@
   },
   "max_steps": 6,
   "max_skill_rounds": 3,
-  "max_tool_turns": 3,
+  "max_tool_turns": 6,
   "critic_enabled": true,
   "allow_code_exec": false,
   "experience_top_k": 3,

@@ -490,6 +490,103 @@
       },
       "generated": true,
       "created_at": "2026-12-07T15:12:51+00:00"
+    },
+    {
+      "name": "goldbach_desk",
+      "title": "哥德巴赫研究台对接（只读优先）",
+      "summary": "调 goldbach.tech 官方 CLI：拉题、取冻结命题、本地预检、查状态；提交走 HITL",
+      "tags": [
+        "goldbach",
+        "lean",
+        "research",
+        "desk",
+        "tasks",
+        "只读",
+        "外发"
+      ],
+      "risk": "high",
+      "module": "skills.goldbach_desk",
+      "entry": "run",
+      "params": {
+        "action": "必填。tasks=拉可选题目清单（含前置/竞争/积分）；prepare=取某题的**冻结命题原文**与提交模板（这就是“取冻结命题”的动作）；check=本地预检 Lean 文件；status=查题目状态；submit=提交（高危，走 HITL）",
+        "task_id": "题目 ID（prepare/check/status/submit 必填）",
+        "limit": "tasks 条数上限，默认 20",
+        "full_statement": "tasks 是否带完整题面，默认 false",
+        "path": "check 的待检路径，默认当前目录",
+        "model": "submit 申报的模型 ID（必填）",
+        "harness": "submit 申报的工具名（必填）",
+        "harness_version": "submit 申报的工具版本（必填）",
+        "dry_run": "submit 只回显命令不执行，默认 false",
+        "cli": "goldbach_cli.py 路径；缺省读 GOLDBACH_CLI",
+        "cwd": "题库 git 仓库目录；缺省读 GOLDBACH_WORKDIR"
+      },
+      "returns": {
+        "ok": "bool",
+        "action": "实际执行的动作",
+        "available": "研究台当前可用题目总数",
+        "limit": "本次生效的条数上限（回显，便于核对两次调用是否同参）",
+        "returned": "本次返回条数",
+        "field_legend": "每个字段的中文含义，不用猜",
+        "tasks": "每题：id / prereq_ready(前置是否齐备) / readiness(原始状态) / competitors(竞争人数) / unlocks(解锁下游数) / points / statement",
+        "statement": "prepare 返回的冻结命题原文",
+        "exit_code": "CLI 退出码",
+        "stdout": "check/submit 原始输出（截断）"
+      },
+      "usage": "先 tasks 选题，再 prepare 取冻结命题，写完后 check 本地预检；submit 命中 HITL 规则 goldbach_submit，必须人类批准。四个只读动作可随意重复调用。注意：本技能没有任何写操作，submit 是唯一外发动作且被闸门拦截。",
+      "example": {
+        "type": "skill_call",
+        "skill": "goldbach_desk",
+        "params": {
+          "action": "tasks",
+          "limit": 20
+        }
+      }
+    },
+    {
+      "name": "asset_recon",
+      "title": "开工前资产侦察（目标项目自有代码库）",
+      "summary": "只读盘点目标仓库：文件规模、目录分布、关键词命中的已有实现、最近提交；回答「这活是不是已经有人做过」",
+      "tags": [
+        "recon",
+        "asset",
+        "reuse",
+        "repo",
+        "catalog",
+        "只读",
+        "开工前"
+      ],
+      "risk": "low",
+      "module": "skills.asset_recon",
+      "entry": "run",
+      "params": {
+        "root": "目标项目仓库根目录（必填）",
+        "keywords": "关键词列表或逗号分隔字符串，如 Farey,large sieve,Gallagher",
+        "exts": "只统计这些扩展名，默认 [.lean]",
+        "topk": "每个关键词最多列多少条样例，默认 8",
+        "recent_days": "最近提交回溯天数，默认 7；0 表示跳过 git 历史",
+        "content_scan": "文件名没命中时是否扫内容，默认 true",
+        "max_files": "内容扫描文件数上限，默认 4000"
+      },
+      "returns": {
+        "ok": "bool",
+        "total_files": "仓库文件总数",
+        "scoped_files": "按扩展名过滤后的文件数",
+        "by_top_dir": "按二级目录的文件分布",
+        "hits": "{关键词: {count, via, dirs, samples}}",
+        "recent_commits": "最近提交 [{sha,date,subject}]",
+        "report": "Markdown 摘要，可直接贴进工作记录"
+      },
+      "usage": "任务开工前必跑一次：先用关键词探「这块地有没有现成实现」，命中非零就先读再写。同机已装生态用 ecosystem_manifest，目标项目自有代码用本技能。",
+      "example": {
+        "type": "skill_call",
+        "skill": "asset_recon",
+        "params": {
+          "root": "D:/goldbach-work/goldbach-proofs",
+          "keywords": "Farey,Gallagher,large sieve,PrimePair,Selberg",
+          "exts": ".lean",
+          "topk": 6
+        }
+      }
     }
   ]
 }

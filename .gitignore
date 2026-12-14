@@ -37,3 +37,7 @@ memory/sandbox/*
 
 # 跨 agent 协作文档（WorkBuddy / lead），不入库
 .collab/
+
+# 运行期探针产物
+memory/acceptance_probe.json
+memory/goldbach_stress.json

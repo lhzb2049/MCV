@@ -22,7 +22,7 @@ bash scripts/verify.sh
 
 ```
 == 1/4 Python 单元测试 ==
-Ran 262 tests in 8.0s
+Ran 288 tests in 24.3s
 OK
 == 2/4 dsh 插件冒烟（Node） ==
 ...
@@ -37,7 +37,7 @@ all plugin smoke checks passed
 也可以分开跑：
 
 ```bash
-python -m unittest discover -s tests -v      # 262 个用例
+python -m unittest discover -s tests -v      # 288 个用例
 node dsh-plugin/test/tool_smoke.mjs          # 56 项 PASS
 python scripts/check_docs.py                 # 链接/代码路径/计数/归档索引
 python scripts/check_isolation.py            # 内容哈希兜底：测试不写真实 memory
@@ -55,7 +55,7 @@ git config core.hooksPath .githooks
 钩子就是 `bash scripts/verify.sh`；不想跑时用 `git commit --no-verify`（仅限明确知道风险时）。
 CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scripts/verify.sh`）。
 
-**这 262 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py` + `tests/test_topology.py`）：
+**这 288 个用例验证了什么**（`tests/test_smoke.py` + `tests/test_negative.py` + `tests/test_goldbach_desk.py` + `tests/test_asset_recon.py` + `tests/test_topology.py`）：
 
 | 测试类 | 验证点 |
 | --- | --- |
@@ -85,6 +85,7 @@ CI 同一条命令：`.github/workflows/verify.yml`（windows-latest + `bash scr
 | `TestSkillScaffold` | preview 不落盘、write 生成可编译模块并登记、重复拒绝、HITL 拦截 write |
 | `TestEcosystemManifest` | workbuddy/codex/dsh 聚合、MCP 标记、include 过滤 |
 | `TestSecurityHardening` | 字符串 "false" 不当批准、action 不能绕过规则、env 不压过宿主审批、快照/脚手架越界拒绝、会话 id 校验 |
+| `TestGoldbachDesk*` | goldbach_desk 只读动作可用；submit 命中 `goldbach_submit` 规则被拒且**一次子进程都不起**；申报元数据缺失即拒绝；dry_run 只回显 |
 
 冒烟测试另外覆盖：dsh 工具参数、`pending` 挂起、学习选择、GUI 接管、辩论仲裁。
 

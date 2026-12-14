@@ -113,6 +113,12 @@
       "operations": ["http_fetch.post", "http_request.post"],
       "severity": "medium",
       "reason": "对外提交数据需确认目标域名与载荷内容"
+    },
+    {
+      "id": "goldbach_submit",
+      "operations": ["goldbach_desk.submit"],
+      "severity": "high",
+      "reason": "submit 会以参与者本人的 GitHub 身份把证明私密上传并触发 CI 核验，通过后自动发布到 main，属对外不可撤回动作"
     }
   ]
 }
