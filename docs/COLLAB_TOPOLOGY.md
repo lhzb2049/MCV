@@ -62,21 +62,21 @@ python scripts/eye_status.py \
   --note "我的判断" --recommendation "建议"
 ```
 
+## Eye 的第二份快照：记忆与经验摘要 `moss-eye-memory-v1`
+
+- 路径：`memory/eye/memory-digest.json`（只读生成，不动经验库）
+- 命令：`python scripts/eye_memory.py --out memory/eye/memory-digest.json --note "<判断>" --recommendation "<建议>"`
+- 读取（全部只读）：`memory/experience.sqlite3`（SQLite ro URI）、`memory/delegation/`、`memory/knowledge_hits.jsonl`、`memory/handoff.md`
+- 字段：`experiences{total,by_layer,latest,recent[]}`、`usage{events,prompt_tokens,completion_tokens,by_kind,by_status,recent{days,events,prompt_tokens,completion_tokens}}`、`run_metrics{total,by_status}`、`delegations{total,by_status}`、`knowledge{hits_lines,unique_ids,last_at}`、`handoff{exists,bytes,front_matter_blocks,updated_at}`、`anomalies[]`、`notes`、`recommendation`
+- 异常 kind：`handoff_missing`、`handoff_duplicate_frontmatter`、`handoff_too_large`、`handoff_stale`、`memory_db_missing`、`memory_db_unreadable`、`memory_db_query_failed`
+- Eye 的判断写进 `notes`/`recommendation`；**Lead 决定是否采纳**（例如把可复用经验用 `moss_brain remember` 写回经验库——Eye 自己不写经验库）。
+
 ## Eye 会话提示词模板（粘到另开的会话里即可）
 
 ```text
-你是只读观察者 Eye。不要派任务、不要改台账、不要改代码。
-在 D:\\MOSS-Lite 里运行：
+你是只读观察者 Eye。不要派任务、不要改台账、不要改经验库、不要改代码。
+在 D:\MOSS-Lite 里运行：
   python scripts/eye_status.py --ledger-dir memory/delegation --out memory/eye/status.json --note "<你的判断>" --recommendation "<建议>"
-按你的节奏重复生成这份快照即可；overall=alert 时在回复里点出对应 session_id。
+  python scripts/eye_memory.py --out memory/eye/memory-digest.json --note "<关于记忆与经验总结的判断>" --recommendation "<建议>"
+按你的节奏重复生成这两份快照即可；overall=alert 或 anomalies 非空时在回复里点出对应条目。
 ```
-
-## 嵌套委派（Sub-lead 再拆）
-
-```text
-moss(task="<子任务>", delegate=true, parent_session="dlg-<上一级会话 id>")
-→ subagent_plan（新会话 dlg-C，台账 parent_session=dlg-上一级）
-→ 子步完成后回填 → 终态
-```
-
-Lead 把 `dlg-P` 的 session_id 写进给 Sub-lead 的派发提示词里，Sub-lead 再拆时原样带上。

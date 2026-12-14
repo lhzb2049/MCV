@@ -60,6 +60,11 @@ class HandoffStore:
 
     def write(self, text: str, *, session: str = "", status: str = "active") -> dict[str, Any]:
         body = (text or "").strip()
+        # 调用方可能自带一段 `---` front-matter（例如把整份 handoff 文件内容贴回来）；
+        # 若不剥掉，header + body 会叠出两段 front-matter（Eye 摘要会报 handoff_duplicate_frontmatter）。
+        if body.startswith("---"):
+            _, stripped = self._split(body)
+            body = (stripped or "").strip()
         if not body:
             return {"ok": False, "error": "empty", "detail": "交接内容不能为空"}
         updated = datetime.now(timezone.utc).isoformat(timespec="seconds")

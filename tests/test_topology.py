@@ -104,5 +104,94 @@ class TestTopology(unittest.TestCase):
         self.assertEqual(snap["anomalies"], [])
 
 
+class TestEyeMemoryDigest(unittest.TestCase):
+    def _db(self, path: Path) -> None:
+        import sqlite3
+
+        conn = sqlite3.connect(str(path))
+        conn.executescript(
+            """
+            create table experiences(id integer primary key, task_summary text, successful_sop text, timestamp text, layer text);
+            create table usage_events(id integer primary key, timestamp text, kind text, task_summary text, provider text,
+              skills text, llm_calls integer, prompt_tokens integer, completion_tokens integer, elapsed_ms integer,
+              status text, bypass integer, experience_id integer);
+            create table run_metrics(id integer primary key, task_summary text, total_tokens integer, steps integer,
+              hitl_denials integer, status text, timestamp text);
+            """
+        )
+        conn.execute("insert into experiences values(1,'t1','sop1','2026-12-13T00:00:00+00:00','L4')")
+        conn.execute("insert into experiences values(2,'t2','sop2','2026-12-14T00:00:00+00:00','L2')")
+        conn.execute("insert into usage_events values(1,'2026-12-14T00:00:00+00:00','run','t','mock','[]',1,100,50,10,'ok',0,1)")
+        conn.execute("insert into usage_events values(2,'2026-12-01T00:00:00+00:00','delegation','t','mock','[]',0,0,30,0,'failed',0,null)")
+        conn.execute("insert into run_metrics values(1,'t',0,0,0,'ok','2026-12-14T00:00:00+00:00')")
+        conn.commit()
+        conn.close()
+
+    def test_memory_digest_reads_db_and_knowledge(self) -> None:
+        import eye_memory
+
+        tmp = _mkdtemp(self)
+        db = tmp / "experience.sqlite3"
+        self._db(db)
+        hits = tmp / "knowledge_hits.jsonl"
+        hits.write_text(
+            json.dumps({"at": "2026-12-14T00:00:00+00:00", "ids": ["a", "b"]}) + "\n"
+            + json.dumps({"at": "2026-12-14T00:01:00+00:00", "ids": ["b"]}) + "\n",
+            encoding="utf-8",
+        )
+        handoff = tmp / "handoff.md"
+        handoff.write_text("---\nupdated_at: 2026-12-14T00:00:00+00:00\nstatus: active\n---\n\n## 进度\n- x\n", encoding="utf-8")
+        now = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+        digest = eye_memory.build_memory_digest(
+            memory_db=db, ledger_dir=tmp / "none", handoff_path=handoff,
+            knowledge_hits=hits, now=now, recent_days=7,
+        )
+        self.assertEqual(digest["schema"], "moss-eye-memory-v1")
+        self.assertEqual(digest["experiences"]["total"], 2)
+        self.assertEqual(digest["experiences"]["by_layer"], {"L2": 1, "L4": 1})
+        self.assertEqual(digest["experiences"]["recent"][0]["id"], 2)
+        self.assertEqual(digest["usage"]["prompt_tokens"], 100)
+        self.assertEqual(digest["usage"]["recent"]["events"], 1)
+        self.assertEqual(digest["delegations"]["total"], 0)
+        self.assertEqual(digest["knowledge"], {"hits_lines": 2, "unique_ids": 2, "last_at": "2026-12-14T00:01:00+00:00"})
+        self.assertEqual(digest["handoff"]["front_matter_blocks"], 1)
+        self.assertEqual(digest["anomalies"], [])
+
+    def test_memory_digest_flags_duplicate_handoff(self) -> None:
+        import eye_memory
+
+        tmp = _mkdtemp(self)
+        handoff = tmp / "handoff.md"
+        handoff.write_text(
+            "---\nupdated_at: 2026-12-14T00:00:00+00:00\nstatus: active\n---\n"
+            "---\nupdated_at: 2026-12-14T01:00:00+00:00\nstatus: done\n---\n\n## 进度\n",
+            encoding="utf-8",
+        )
+        digest = eye_memory.build_memory_digest(
+            memory_db=tmp / "missing.sqlite3", ledger_dir=tmp / "none",
+            handoff_path=handoff, knowledge_hits=tmp / "none.jsonl",
+            now=datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc),
+        )
+        kinds = [a["kind"] for a in digest["anomalies"]]
+        self.assertIn("handoff_duplicate_frontmatter", kinds)
+        self.assertIn("memory_db_missing", kinds)
+
+    def test_handoff_write_strips_incoming_frontmatter(self) -> None:
+        from core.handoff import HandoffStore
+
+        tmp = _mkdtemp(self)
+        store = HandoffStore(tmp)
+        result = store.write(
+            "---\nupdated_at: 2026-12-14T00:00:00+00:00\nstatus: old\n---\n\n## 进度\n- 新内容\n",
+            session="lead", status="active",
+        )
+        self.assertTrue(result["ok"], result)
+        raw = (tmp / "memory" / "handoff.md").read_text(encoding="utf-8")
+        fences = [line for line in raw.splitlines() if line.strip() == "---"]
+        self.assertEqual(len(fences), 2, raw)  # 只有一段 front-matter
+        self.assertIn("## 进度", raw)
+        self.assertNotIn("status: old", raw)
+
+
 if __name__ == "__main__":
     unittest.main()
