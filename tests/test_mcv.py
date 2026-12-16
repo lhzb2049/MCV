@@ -781,22 +781,21 @@ class TestCliAndBranding(unittest.TestCase):
         fresh = Path(self.td.name) / "fresh" / "nested"
         fresh_json = Path(self.td.name) / "fresh-json"
         with mock.patch.dict(os.environ, env, clear=True), mock.patch(
-            "mcv.cli.branding.play_deploy_audio", return_value=True
-        ) as audio, mock.patch(
-            "mcv.cli.branding.send_notification", return_value=True
-        ) as notify:
+            "mcv.cli.branding.enqueue_celebration",
+            return_value={"audio_scheduled": True, "notification_scheduled": True},
+        ) as celebrate:
             first = FakeTTY()
             with contextlib.redirect_stdout(first), contextlib.redirect_stderr(io.StringIO()):
                 code = cli_main(["--root", str(fresh), "init", "--project", "fresh"])
             self.assertEqual(code, 0)
             self.assertIn("[MCV] Misaka-CentralDogma-Vehicle", first.getvalue())
             self.assertIn("[GEOFRONT] deploy complete", first.getvalue())
-            self.assertEqual(audio.call_count, 1)
-            self.assertTrue(audio.call_args.kwargs["tty"])
-            self.assertFalse(audio.call_args.kwargs["json_mode"])
-            self.assertEqual(Path(audio.call_args.args[0]), ROOT)
-            self.assertEqual(notify.call_count, 1)
-            self.assertIn("Geofront 展开完成", notify.call_args.args[1])
+            self.assertEqual(celebrate.call_count, 1)
+            self.assertTrue(celebrate.call_args.kwargs["tty"])
+            self.assertFalse(celebrate.call_args.kwargs["json_mode"])
+            self.assertEqual(Path(celebrate.call_args.args[0]), ROOT)
+            self.assertEqual(celebrate.call_args.args[1], "deploy")
+            self.assertIn("Geofront 展开完成", celebrate.call_args.args[3])
             for rel in (
                 "contracts/TEMPLATE.md",
                 "contracts/CR-TEMPLATE.md",
@@ -813,16 +812,14 @@ class TestCliAndBranding(unittest.TestCase):
                 code = cli_main(["--root", str(fresh), "init"])
             self.assertEqual(code, 0)
             self.assertNotIn("[GEOFRONT] deploy complete", again.getvalue())
-            self.assertEqual(audio.call_count, 1)
-            self.assertEqual(notify.call_count, 1)
+            self.assertEqual(celebrate.call_count, 1)
 
             status = FakeTTY()
             with contextlib.redirect_stdout(status), contextlib.redirect_stderr(io.StringIO()):
                 code = cli_main(["--root", str(fresh), "status"])
             self.assertEqual(code, 0)
             self.assertNotIn("[GEOFRONT] deploy complete", status.getvalue())
-            self.assertEqual(audio.call_count, 1)
-            self.assertEqual(notify.call_count, 1)
+            self.assertEqual(celebrate.call_count, 1)
 
             json_init = FakeTTY()
             with contextlib.redirect_stdout(json_init), contextlib.redirect_stderr(io.StringIO()):
@@ -830,10 +827,8 @@ class TestCliAndBranding(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertNotIn("[MCV]", json_init.getvalue())
             # CLI 仍把判定交给 branding；mock 记录到 json_mode=True，真实函数会因 human_mode 返回 False。
-            self.assertEqual(audio.call_count, 2)
-            self.assertTrue(audio.call_args.kwargs["json_mode"])
-            self.assertEqual(notify.call_count, 2)
-            self.assertTrue(notify.call_args.kwargs["json_mode"])
+            self.assertEqual(celebrate.call_count, 2)
+            self.assertTrue(celebrate.call_args.kwargs["json_mode"])
 
 
 class TestBranding(unittest.TestCase):

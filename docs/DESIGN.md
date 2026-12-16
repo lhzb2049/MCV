@@ -32,7 +32,7 @@ MCV/
 │  ├─ warden.py            # AT Field：write_scope 边界检查
 │  ├─ lessons.py           # lessons.jsonl
 │  ├─ onboarding.py        # 6 步展开清单 / doctor / celebrate / OS 通知
-│  ├─ branding.py          # 横幅 / 音频彩蛋，TTY / JSON / CI 安全
+│  ├─ branding.py          # 横幅 / 音频彩蛋 / 每用户 FIFO 交付队列，TTY / JSON / CI 安全
 │  ├─ cli.py / __main__.py # `python -m mcv`
 │  └─ retrieval/           # internal / skills / external；evidence_store；sources.yaml
 ├─ gates/run_gate.py       # 门禁脚本入口（复用 mcv.gate）
@@ -163,7 +163,7 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 
 ## 8. 彩蛋
 
-- **首次正式展开完成后**：`mcv init` 实际创建了骨架文件（新项目首次展开）时，若交互 TTY 且非 `--json` / `--quiet` / CI，打印三行启动横幅，并启动一个 **detached 子进程**播放 `assets/mcv_deploy.wav`（基础仓库已带，1.88s 单声道 22050Hz 16-bit）；子进程同步播放、父 CLI 不等待，避免 daemon 线程随进程退出被杀死导致无声。重复 `init`、普通命令、`--json` / `--quiet` 均不打印横幅 / 不自动播放；`--root` 指向新文件夹时音频素材仍取自 MCV 基础仓库的 `assets/`。
+- **首次正式展开完成后**：`mcv init` 实际创建了骨架文件（新项目首次展开）时，若交互 TTY 且非 `--json` / `--quiet` / CI，打印三行启动横幅，并把 `assets/mcv_deploy.wav` 入队；`celebrate` 与 `verify.sh` 的语音 + 通知同样入队。条目写入每用户 FIFO 队列（默认系统临时目录 `mcv-eggs-<user>`，可用 `MCV_EGG_QUEUE_DIR` 覆盖），由单个 detached 后台工人持有目录锁按 ticket 序号逐条交付（先完整播放语音，再弹通知），父 CLI 不等待。连续 / 并发触发不会重叠或乱序；但 `verify.sh` 与首次 `init` 已自动触发后，再手动 `celebrate` 同一步仍会重复排队。重复 `init`、普通命令、`--json` / `--quiet` 均不打印横幅 / 不自动播放；`--root` 指向新文件夹时音频素材仍取自 MCV 基础仓库的 `assets/`。
 - 音频文件缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞主流程。
 - 环境：`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制调度音频；`MCV_EGG_FORCE=1` 允许 agent / 非 TTY 触发语音 + 通知（仍尊重 `--quiet` / `--json` 与 `MCV_EASTER_EGG=0`；三行横幅仍只在真实 TTY 打印，避免污染 JSON / 管道）。
 - `[AT FIELD] path_escape rejected — write_scope violated`：越界人类 stderr；`[TERMINAL DOGMA] override refused — fail-closed`：`mcv/branding.py` 提供的日志 helper。

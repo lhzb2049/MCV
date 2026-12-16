@@ -13,13 +13,13 @@ bash scripts/verify.sh fast     # 仅 Python 单元测试
 
 ```text
 == 1/4 Python 单元测试 ==
-Ran 66 tests in 5.1s
+Ran 68 tests in 5.1s
 OK
 == 2/4 dsh 插件冒烟（Node） ==
 ...
 all plugin smoke checks passed
 == 3/4 文档漂移检查 ==
-文档检查通过（9 个文件，测试数量 66）
+文档检查通过（9 个文件，测试数量 68）
 == 4/4 MCV 运行态隔离自检 ==
 MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 
@@ -29,7 +29,7 @@ MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 插件冒烟共 **28 PASS**（`node dsh-plugin/test/tool_smoke.mjs`）。
 
 `verify.sh` 只跑仓库内可离线验证的门禁，不写仓库运行态：
-1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py` + `tests/test_mcv_onboarding.py`，66 tests；
+1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py` + `tests/test_mcv_onboarding.py`，68 tests；
 2. dsh 插件冒烟：只注册 `mcv` + `moss` 别名，覆盖所有 action 的端到端调用；
 3. `python scripts/check_docs.py`：链接 / 代码路径 / 必需文件 / 测试数量一致；
 4. `python scripts/check_isolation.py`：全量测试前后 `evidence/`、`blackboard/`、`handoff/T-*.json`、`lessons.jsonl`、检索运行态哈希不变与无新增。
@@ -40,7 +40,7 @@ MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 python -m mcv --json checklist              # 6 个 step 的完成判据 + 语音 / 通知映射
 python -m mcv --json doctor                 # repo/python/node/git/bash 只读检查
 python -m mcv celebrate repo                # 交互 TTY 才会真的播放/通知
-python -m mcv celebrate verify --detail "66 tests / 28 PASS"
+python -m mcv celebrate verify --detail "68 tests / 28 PASS"
 python -m mcv celebrate subagent --failed   # failure-warning.mp3
 ```
 
@@ -57,11 +57,13 @@ python -m mcv celebrate subagent --failed   # failure-warning.mp3
 
 任一步失败：`python -m mcv celebrate <step> --failed` → `assets/voice/failure-warning.mp3`。`celebrate --silent` 只抑制 JSON 输出，不关闭彩蛋；`verify.sh` 用它避免污染日志。通知走 Windows Toast（Linux 用 `notify-send`），语音用后台子进程（MP3 由 WPF MediaPlayer，WAV 由 winsound）。Windows 上 PowerShell 子进程必须用 `CREATE_NO_WINDOW` 启动；若用 `DETACHED_PROCESS`，Windows PowerShell 会因没有控制台立即退出，`audio_scheduled` / `notification_scheduled` 仍返回 `true` 但实际既无声音也无通知。
 
+彩蛋交付是每用户 FIFO 队列：每次 `celebrate` / 首次 `init` / `verify.sh` 把「语音 + 通知」写成一个队列条目，由单个后台工人按入队顺序逐个执行（先完整播放语音，再弹通知），并发触发不会重叠/乱序。队列目录默认在系统临时目录 `mcv-eggs-<user>`，可用 `MCV_EGG_QUEUE_DIR` 覆盖。`verify.sh` 与首次 `init` 已自动触发对应彩蛋；不要在自动触发后再手动 `celebrate verify` / `celebrate unfold`，否则会重复排队。
+
 agent / 工具终端（非 TTY）验证：
 
 ```bash
 MCV_EGG_FORCE=1 python -m mcv celebrate repo
-MCV_EGG_FORCE=1 python -m mcv celebrate verify --detail "66 tests / 28 PASS"
+MCV_EGG_FORCE=1 python -m mcv celebrate verify --detail "68 tests / 28 PASS"
 ```
 
 不设 `MCV_EGG_FORCE` 时，非 TTY 的 `celebrate` 应返回 `ok:true` 但 `audio_scheduled:false`、`notification_scheduled:false`（设计如此，不是失败）。`MCV_EGG_FORCE` 不绕过 `--quiet` / `--json` / `MCV_EASTER_EGG=0`。
@@ -105,13 +107,14 @@ python -m mcv --json --root $tmp check-scope --task T-001 --path "config/x.json"
 | `TestCliAndBranding` | `mcv` CLI 全闭环；红门禁 + retry 0 自动 Handoff；参数错误；TaskContract 外部检索权威；版本 / 别名；横幅 / 音频只在首次成功展开且交互条件满足时生效、重复 init / 普通命令静默；`MCV_EGG_FORCE=1` 在非 TTY 下允许音频 + 通知但横幅仍不污染 stdout、`--quiet`/`--json`/`MCV_EASTER_EGG=0` 仍关闭；日志开关 |
 | `TestLessons` | lessons 追加 / 读取、校验、缺尾部换行修复 |
 | `TestMcvRetrieval` | 中文 internal 排序与 provenance；空 / 非法输入回退；top_k 与预算截断；`allow_full_ref`；行锚点回读 / 路径安全；skills 两级与角色标签、代码块模板不产生幽灵技能；旧 registry 不再索引；TaskContract 外部策略权威；本地 / HTTP(fetcher) 外部证据落盘、HTML 清理、untrusted；抓取失败回退；`scope=all`；长文 chunk 回读 |
-| `TestChecklist`（onboarding） | 6 步清单与已提交语音存在；成功 / 失败文案与未知 step；doctor 的 repo/python/node/git/bash 检查；emit_step 调度 cue + 通知；play_cue 的 detached PowerShell MediaPlayer 参数；send_notification 的 Toast 参数与 human_mode 门控；CLI checklist / doctor / celebrate / --silent |
+| `TestChecklist`（onboarding） | 6 步清单与已提交语音存在；成功 / 失败文案与未知 step；doctor 的 repo/python/node/git/bash 检查；emit_step 入队 cue + 通知；play_cue 的 detached PowerShell MediaPlayer 参数；send_notification 的 Toast 参数与 human_mode 门控；CLI checklist / doctor / celebrate / --silent |
+| `TestEggQueue`（onboarding） | 每次 celebrate 只入队一个条目并 spawn 单个工人；json / quiet / `MCV_EASTER_EGG=0` 不入队；FIFO 顺序、逐条交付、队列清空；工人锁被占用时退出、过期锁可接管 |
 
 插件冒烟覆盖：只注册 `mcv` + `moss`；schema / render；`status/new_task/retrieve/full_ref/gate/promote_fact/check_scope/handoff` 端到端；外部检索被合同拒绝；AT Field 越界；旧 `moss` 参数返回 `legacy_api_removed`。
 
 ## 4. 已知未验证 / 未落地
 
-- **运行中的 dsh / Web GUI 已重载验证**：2026-12-16 重启会话后，`mcv(action="status")` 与 `moss(action="status")` 均返回 `ok:true`。注意插件默认 root 是已安装插件目录的上级目录（当前仍为旧 clone `D:\MOSS-Lite`），新 clone 请用 CLI `--root` 或重装插件。
+- **运行中的 dsh / Web GUI 已验证**：2026-12-16 在本会话通过 `plugin_manager(action="install_bundle", target="D:\test\MCV\dsh-plugin")` 安装后，工具表出现 `mcv` / `moss`，两者 `action="status"` 均返回 `ok:true` 且读取 `D:\test\MCV`。插件默认 root 是已安装插件目录的上级目录；换 clone 后需重新 install 或配置 `projectDir`。
 - 旧 MOSS-Lite 引擎、旧测试、旧文档与历史记录已删除；不要再跑旧 `core.main`、`moss --memory` 等命令。
 - 设计中的可选加法未落地：ResourceGuard（准入 / 背压 / 硬熔断 / 临时目录 delta 门禁）、常驻 Eye、Secretary、CR 状态机自动化、MCP 动态连接、向量 / rerank、内置外部搜索引擎、cache、技能毕业统计自动化、人类回填自动消费。
 - 长期成熟线指标（连续任务通过率、8h 人工介入次数、重复报错首次成功率提升）未做长期实测。

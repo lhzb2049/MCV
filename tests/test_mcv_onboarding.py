@@ -8,6 +8,8 @@ import io
 import json
 import os
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,6 +32,7 @@ def _clean_env(**extra):
             "MCV_EASTER_EGG",
             "MCV_DEPLOY_AUDIO",
             "MCV_EGG_FORCE",
+            "MCV_EGG_QUEUE_DIR",
         }
     }
     env["MCV_EASTER_EGG"] = "1"
@@ -88,28 +91,34 @@ class TestChecklist(unittest.TestCase):
         self.assertIn("celebrate env", result["next"])
 
     def test_emit_step_schedules_cue_notification_and_failure_branch(self):
-        with mock.patch.object(branding, "play_cue", return_value=True) as cue, mock.patch.object(
-            branding, "send_notification", return_value=True
-        ) as notify:
+        scheduled = {"audio_scheduled": True, "notification_scheduled": True}
+        with mock.patch.object(
+            branding, "enqueue_celebration", return_value=scheduled
+        ) as enqueue:
             result = onboarding.emit_step("env", tty=True, asset_root=ROOT, detail="Python 3.11")
-            cue.assert_called_once_with(
-                ROOT, "pair-success", tty=True, quiet=False, json_mode=False
+            enqueue.assert_called_once_with(
+                ROOT,
+                "pair-success",
+                "MCV 展开 [2/6] 本机环境就绪",
+                "本机环境就绪：Python / Node / Git / Bash 检查通过。 · Python 3.11",
+                tty=True,
+                quiet=False,
+                json_mode=False,
             )
-            notify.assert_called_once()
-            self.assertIn("Python 3.11", notify.call_args.args[1])
             self.assertTrue(result["audio_scheduled"])
             self.assertTrue(result["notification_scheduled"])
-        with mock.patch.object(branding, "play_cue", return_value=True) as cue, mock.patch.object(
-            branding, "send_notification", return_value=True
-        ):
+        with mock.patch.object(
+            branding, "enqueue_celebration", return_value=scheduled
+        ) as enqueue:
             onboarding.emit_step("verify", tty=True, failed=True, asset_root=ROOT)
-            self.assertEqual(cue.call_args.args[1], "failure-warning")
-        with mock.patch.object(branding, "play_deploy_audio", return_value=True) as deploy, mock.patch.object(
-            branding, "send_notification", return_value=True
-        ):
+            self.assertEqual(enqueue.call_args.args[1], "failure-warning")
+        with mock.patch.object(
+            branding, "enqueue_celebration", return_value=scheduled
+        ) as enqueue:
             onboarding.emit_step("unfold", tty=True, asset_root=ROOT)
-            self.assertEqual(deploy.call_count, 1)
-            self.assertEqual(deploy.call_args.args[0], ROOT)
+            self.assertEqual(enqueue.call_count, 1)
+            self.assertEqual(enqueue.call_args.args[0], ROOT)
+            self.assertEqual(enqueue.call_args.args[1], "deploy")
 
     @unittest.skipUnless(sys.platform == "win32", "WPF MediaPlayer 彩蛋仅在 Windows 自动调度")
     def test_play_cue_spawns_detached_powershell_media_player(self):
@@ -184,6 +193,97 @@ class TestChecklist(unittest.TestCase):
         code, text = run(["celebrate", "subagent", "--silent"])
         self.assertEqual(code, 0)
         self.assertEqual(text, "")
+
+
+class TestEggQueue(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.queue = Path(self.td.name) / "queue"
+
+    def test_enqueue_celebration_queues_one_entry_and_spawns_worker(self):
+        with _clean_env(MCV_EGG_QUEUE_DIR=str(self.queue)), mock.patch.object(
+            branding, "_spawn_queue_worker", return_value=True
+        ) as spawn:
+            result = branding.enqueue_celebration(
+                ROOT, "connect-success", "标题", "正文", tty=True
+            )
+            self.assertTrue(result["notification_scheduled"])
+            self.assertEqual(result["audio_scheduled"], sys.platform == "win32")
+            self.assertEqual(spawn.call_count, 1)
+            files = list((self.queue / "pending").glob("*.json"))
+            self.assertEqual(len(files), 1)
+            entry = json.loads(files[0].read_text(encoding="utf-8"))
+            self.assertEqual(entry["cue"], "connect-success")
+            self.assertEqual(entry["asset_root"], str(ROOT.resolve()))
+            self.assertEqual(entry["title"], "标题")
+            self.assertEqual(entry["message"], "正文")
+            self.assertTrue(entry["notify"])
+        with _clean_env(MCV_EGG_QUEUE_DIR=str(self.queue / "json")), mock.patch.object(
+            branding, "_spawn_queue_worker", return_value=True
+        ) as spawn:
+            result = branding.enqueue_celebration(
+                ROOT, "connect-success", "T", "M", tty=True, json_mode=True
+            )
+            self.assertEqual(
+                result, {"audio_scheduled": False, "notification_scheduled": False}
+            )
+            self.assertEqual(spawn.call_count, 0)
+            self.assertFalse((self.queue / "json" / "pending").exists())
+        with _clean_env(MCV_EASTER_EGG="0", MCV_EGG_FORCE="1", MCV_EGG_QUEUE_DIR=str(self.queue / "off")), mock.patch.object(
+            branding, "_spawn_queue_worker", return_value=True
+        ) as spawn:
+            result = branding.enqueue_celebration(
+                ROOT, "connect-success", "T", "M", tty=False
+            )
+            self.assertEqual(
+                result, {"audio_scheduled": False, "notification_scheduled": False}
+            )
+            self.assertEqual(spawn.call_count, 0)
+
+    def test_queue_drains_fifo_one_at_a_time_and_respects_worker_lock(self):
+        messages = ["step-1", "step-2", "step-3"]
+        with _clean_env(MCV_EGG_QUEUE_DIR=str(self.queue)), mock.patch.object(
+            branding, "_spawn_queue_worker", return_value=True
+        ):
+            for message in messages:
+                branding.enqueue_celebration(
+                    ROOT, "pair-success", "T", message, tty=True
+                )
+        delivered = []
+        active = {"now": 0, "max": 0}
+
+        def deliver(entry):
+            active["now"] += 1
+            active["max"] = max(active["max"], active["now"])
+            delivered.append(entry["message"])
+            active["now"] -= 1
+
+        with mock.patch.object(branding, "_deliver_egg", side_effect=deliver):
+            handled = branding.run_egg_queue(self.queue)
+        self.assertEqual(handled, 3)
+        self.assertEqual(delivered, messages)
+        self.assertEqual(active["max"], 1)
+        self.assertEqual(list((self.queue / "pending").glob("*.json")), [])
+        self.assertFalse((self.queue / ".lock").exists())
+
+        with _clean_env(MCV_EGG_QUEUE_DIR=str(self.queue)), mock.patch.object(
+            branding, "_spawn_queue_worker", return_value=True
+        ):
+            branding.enqueue_celebration(
+                ROOT, "connect-success", "T", "held", tty=True
+            )
+        lock = self.queue / ".lock"
+        lock.mkdir()
+        with mock.patch.object(branding, "_deliver_egg") as deliver_mock:
+            self.assertEqual(branding.run_egg_queue(self.queue), 0)
+            deliver_mock.assert_not_called()
+        old = time.time() - branding._EGG_LOCK_STALE_SECONDS - 10
+        os.utime(lock, (old, old))
+        with mock.patch.object(branding, "_deliver_egg") as deliver_mock:
+            self.assertEqual(branding.run_egg_queue(self.queue), 1)
+            deliver_mock.assert_called_once()
+        self.assertFalse(lock.exists())
 
 
 if __name__ == "__main__":

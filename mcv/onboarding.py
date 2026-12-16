@@ -123,20 +123,18 @@ def emit_step(
     detail: str = "",
     asset_root: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Schedule the step's voice cue + OS notification; never raises on playback failure."""
+    """Queue the step's voice cue + OS notification; never raises on playback failure."""
 
     root = Path(asset_root) if asset_root is not None else BASE_ROOT
     msg = step_message(step_id, failed=failed, detail=detail)
-    if msg["cue"] == "deploy":
-        audio = branding.play_deploy_audio(
-            root, tty=tty, quiet=quiet, json_mode=json_mode
-        )
-    else:
-        audio = branding.play_cue(
-            root, msg["cue"], tty=tty, quiet=quiet, json_mode=json_mode
-        )
-    notified = branding.send_notification(
-        msg["title"], msg["message"], tty=tty, quiet=quiet, json_mode=json_mode
+    scheduled = branding.enqueue_celebration(
+        root,
+        msg["cue"],
+        msg["title"],
+        msg["message"],
+        tty=tty,
+        quiet=quiet,
+        json_mode=json_mode,
     )
     return {
         "ok": True,
@@ -145,8 +143,8 @@ def emit_step(
         "title": msg["title"],
         "message": msg["message"],
         "cue": msg["cue"],
-        "audio_scheduled": bool(audio),
-        "notification_scheduled": bool(notified),
+        "audio_scheduled": bool(scheduled.get("audio_scheduled")),
+        "notification_scheduled": bool(scheduled.get("notification_scheduled")),
     }
 
 

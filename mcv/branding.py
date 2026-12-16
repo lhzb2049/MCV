@@ -8,6 +8,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import TextIO
 
@@ -91,6 +93,59 @@ def cue_path(asset_root: str | Path, cue: str) -> Path:
     return root / "assets" / "voice" / f"{cue}.mp3"
 
 
+def _egg_queue_dir() -> Path:
+    """Per-user directory holding the FIFO celebration queue."""
+
+    override = os.environ.get("MCV_EGG_QUEUE_DIR", "").strip()
+    if override:
+        return Path(override)
+    try:
+        user = str(os.getuid())
+    except AttributeError:
+        user = os.environ.get("USERNAME") or os.environ.get("USER") or "user"
+    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in user) or "user"
+    return Path(tempfile.gettempdir()) / f"mcv-eggs-{safe}"
+
+
+def _play_cue_script(path: Path) -> str:
+    path_b64 = base64.b64encode(str(path.resolve()).encode("utf-8")).decode("ascii")
+    return (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "Add-Type -AssemblyName PresentationCore; "
+        f"$path=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{path_b64}')); "
+        "$p=New-Object System.Windows.Media.MediaPlayer; "
+        "$p.Open([Uri]$path); $p.Play(); "
+        "$n=0; while(-not $p.NaturalDuration.HasTimeSpan -and $n -lt 80){ "
+        "Start-Sleep -Milliseconds 100; $n++ }; "
+        "if($p.NaturalDuration.HasTimeSpan){ "
+        "Start-Sleep -Milliseconds ([int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 400) "
+        "} else { Start-Sleep -Milliseconds 5500 }; $p.Close()"
+    )
+
+
+def _toast_script(title: str, message: str) -> str:
+    payload = json.dumps({"title": title, "message": message}, ensure_ascii=False).encode(
+        "utf-8"
+    )
+    data_b64 = base64.b64encode(payload).decode("ascii")
+    return (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+        "ContentType = WindowsRuntime] | Out-Null; "
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
+        "ContentType = WindowsRuntime] | Out-Null; "
+        f"$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data_b64}')) "
+        "| ConvertFrom-Json; "
+        "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
+        "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
+        "$x=$t.GetElementsByTagName('text'); "
+        "$x.Item(0).AppendChild($t.CreateTextNode([string]$d.title)) | Out-Null; "
+        "$x.Item(1).AppendChild($t.CreateTextNode([string]$d.message)) | Out-Null; "
+        "$toast=[Windows.UI.Notifications.ToastNotification]::new($t); "
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('MCV').Show($toast)"
+    )
+
+
 def _spawn_detached(
     argv: list[str], cwd: str | None = None, *, no_window: bool = False
 ) -> None:
@@ -131,6 +186,33 @@ def _run_powershell_detached(script: str, cwd: str | None = None) -> bool:
         no_window=True,
     )
     return True
+
+
+def _run_powershell_sync(script: str, cwd: str | None = None, timeout: int = 60) -> bool:
+    """Run a hidden PowerShell child to completion (used by the queue worker)."""
+
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-EncodedCommand",
+                encoded,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=cwd,
+            creationflags=flags,
+            timeout=timeout,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
 
 
 def play_sync(asset_root: str | Path = ".") -> None:
@@ -212,21 +294,10 @@ def play_cue(
     path = cue_path(asset_root, cue)
     if not path.is_file():
         return False
-    path_b64 = base64.b64encode(str(path.resolve()).encode("utf-8")).decode("ascii")
-    ps = (
-        "$ErrorActionPreference='SilentlyContinue'; "
-        "Add-Type -AssemblyName PresentationCore; "
-        f"$path=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{path_b64}')); "
-        "$p=New-Object System.Windows.Media.MediaPlayer; "
-        "$p.Open([Uri]$path); $p.Play(); "
-        "$n=0; while(-not $p.NaturalDuration.HasTimeSpan -and $n -lt 80){ "
-        "Start-Sleep -Milliseconds 100; $n++ }; "
-        "if($p.NaturalDuration.HasTimeSpan){ "
-        "Start-Sleep -Milliseconds ([int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 400) "
-        "} else { Start-Sleep -Milliseconds 5500 }; $p.Close()"
-    )
     try:
-        return _run_powershell_detached(ps, cwd=str(Path(asset_root).resolve()))
+        return _run_powershell_detached(
+            _play_cue_script(path), cwd=str(Path(asset_root).resolve())
+        )
     except Exception:
         return False
 
@@ -247,33 +318,252 @@ def send_notification(
     message = str(message)
     try:
         if sys.platform == "win32":
-            payload = json.dumps(
-                {"title": title, "message": message}, ensure_ascii=False
-            ).encode("utf-8")
-            data_b64 = base64.b64encode(payload).decode("ascii")
-            ps = (
-                "$ErrorActionPreference='SilentlyContinue'; "
-                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
-                "ContentType = WindowsRuntime] | Out-Null; "
-                "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
-                "ContentType = WindowsRuntime] | Out-Null; "
-                f"$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data_b64}')) "
-                "| ConvertFrom-Json; "
-                "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
-                "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
-                "$x=$t.GetElementsByTagName('text'); "
-                "$x.Item(0).AppendChild($t.CreateTextNode([string]$d.title)) | Out-Null; "
-                "$x.Item(1).AppendChild($t.CreateTextNode([string]$d.message)) | Out-Null; "
-                "$toast=[Windows.UI.Notifications.ToastNotification]::new($t); "
-                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('MCV').Show($toast)"
-            )
-            return _run_powershell_detached(ps)
+            return _run_powershell_detached(_toast_script(title, message))
         if sys.platform.startswith("linux") and shutil.which("notify-send"):
             _spawn_detached(["notify-send", title, message])
             return True
     except Exception:
         return False
     return False
+
+
+_EGG_LOCK_STALE_SECONDS = 300
+_EGG_SETTLE_SECONDS = 0.2
+
+
+def _audio_supported(asset_root: str | Path, cue: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    if cue in {"deploy", "mcv_deploy"}:
+        return True
+    if cue not in VOICE_CUES:
+        return False
+    return cue_path(asset_root, cue).is_file()
+
+
+def _send_notification_sync(title: str, message: str) -> bool:
+    if sys.platform == "win32":
+        return _run_powershell_sync(_toast_script(title, message), timeout=30)
+    if sys.platform.startswith("linux") and shutil.which("notify-send"):
+        try:
+            proc = subprocess.run(
+                ["notify-send", title, message],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+    return False
+
+
+def _deliver_egg(entry: dict) -> None:
+    """Deliver one queued cue + notification in order (blocking worker only)."""
+
+    try:
+        root = Path(str(entry.get("asset_root") or "."))
+        cue = str(entry.get("cue") or "")
+        if entry.get("audio") and sys.platform == "win32":
+            if cue in {"deploy", "mcv_deploy"}:
+                play_sync(root)
+            elif cue in VOICE_CUES:
+                path = cue_path(root, cue)
+                if path.is_file():
+                    _run_powershell_sync(
+                        _play_cue_script(path), cwd=str(root.resolve()), timeout=60
+                    )
+        if entry.get("notify"):
+            _send_notification_sync(
+                str(entry.get("title") or ""), str(entry.get("message") or "")
+            )
+        time.sleep(_EGG_SETTLE_SECONDS)
+    except Exception:
+        return
+
+
+def _allocate_egg_sequence(pending_dir: Path) -> tuple[int, Path]:
+    """Allocate the next FIFO ticket atomically (no reliance on clock resolution)."""
+
+    seq = 1
+    try:
+        for item in pending_dir.iterdir():
+            stem = item.name.split(".", 1)[0]
+            if stem.isdigit():
+                seq = max(seq, int(stem) + 1)
+    except OSError:
+        pass
+    while True:
+        ticket = pending_dir / f"{seq:012d}.ticket"
+        try:
+            fd = os.open(ticket, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            seq += 1
+            continue
+        os.close(fd)
+        return seq, ticket
+
+
+def _spawn_queue_worker(queue_dir: str | Path) -> bool:
+    """Spawn the detached FIFO drainer for the celebration queue."""
+
+    asset_root = str(Path(__file__).resolve().parents[1])
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from mcv.branding import run_egg_queue; run_egg_queue(sys.argv[2])"
+    )
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+    )
+    try:
+        subprocess.Popen(
+            [sys.executable, "-c", code, asset_root, str(queue_dir)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=asset_root,
+            creationflags=flags,
+            close_fds=True,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _try_acquire_egg_lock(lock_dir: Path) -> bool:
+    try:
+        lock_dir.mkdir()
+        return True
+    except FileExistsError:
+        try:
+            age = time.time() - lock_dir.stat().st_mtime
+            if age > _EGG_LOCK_STALE_SECONDS:
+                shutil.rmtree(lock_dir, ignore_errors=True)
+                try:
+                    lock_dir.mkdir()
+                    return True
+                except OSError:
+                    return False
+        except OSError:
+            pass
+        return False
+    except OSError:
+        return False
+
+
+def _release_egg_lock(lock_dir: Path) -> None:
+    try:
+        lock_dir.rmdir()
+    except OSError:
+        pass
+
+
+def run_egg_queue(queue_dir: str | Path | None = None) -> int:
+    """Drain the celebration queue FIFO, one cue+notification at a time.
+
+    A single worker holds a directory lock while draining; rival workers exit
+    immediately so celebrations never overlap. After releasing the lock the
+    worker re-checks the queue to close the enqueue-vs-release race.
+    """
+
+    root = Path(queue_dir) if queue_dir is not None else _egg_queue_dir()
+    pending = root / "pending"
+    lock_dir = root / ".lock"
+    handled = 0
+    while True:
+        if not _try_acquire_egg_lock(lock_dir):
+            return handled
+        blocked = False
+        try:
+            while True:
+                try:
+                    files = sorted(p for p in pending.iterdir() if p.suffix == ".json")
+                except OSError:
+                    files = []
+                if not files:
+                    break
+                item = files[0]
+                try:
+                    raw = item.read_text(encoding="utf-8")
+                    item.unlink()
+                except OSError:
+                    blocked = True
+                    break
+                try:
+                    entry = json.loads(raw)
+                except Exception:
+                    entry = None
+                if isinstance(entry, dict):
+                    _deliver_egg(entry)
+                    handled += 1
+                try:
+                    os.utime(lock_dir, None)
+                except OSError:
+                    pass
+        finally:
+            _release_egg_lock(lock_dir)
+        if blocked:
+            return handled
+        try:
+            if not any(p.suffix == ".json" for p in pending.iterdir()):
+                return handled
+        except OSError:
+            return handled
+
+
+def enqueue_celebration(
+    asset_root: str | Path,
+    cue: str,
+    title: str,
+    message: str,
+    *,
+    tty: bool,
+    quiet: bool = False,
+    json_mode: bool = False,
+) -> dict[str, bool]:
+    """Queue one audio cue + notification for FIFO delivery by a worker."""
+
+    audio = audio_enabled(tty, quiet, json_mode) and _audio_supported(asset_root, cue)
+    notify = human_mode(tty, quiet, json_mode)
+    if not (audio or notify):
+        return {"audio_scheduled": False, "notification_scheduled": False}
+    ticket: Path | None = None
+    target: Path | None = None
+    try:
+        root = _egg_queue_dir()
+        pending = root / "pending"
+        pending.mkdir(parents=True, exist_ok=True)
+        seq, ticket = _allocate_egg_sequence(pending)
+        entry = {
+            "cue": str(cue),
+            "asset_root": str(Path(asset_root).resolve()),
+            "title": str(title),
+            "message": str(message),
+            "audio": bool(audio),
+            "notify": bool(notify),
+            "created_at": time.time(),
+        }
+        name = f"{seq:012d}.json"
+        tmp = pending / f".{seq:012d}.tmp"
+        target = pending / name
+        tmp.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, target)
+    except Exception:
+        return {"audio_scheduled": False, "notification_scheduled": False}
+    finally:
+        if ticket is not None:
+            try:
+                ticket.unlink()
+            except OSError:
+                pass
+    if not _spawn_queue_worker(root):
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        return {"audio_scheduled": False, "notification_scheduled": False}
+    return {"audio_scheduled": bool(audio), "notification_scheduled": bool(notify)}
 
 
 def log_path_denied(stream: TextIO | None = None, *, enabled: bool = True) -> None:
@@ -299,6 +589,7 @@ __all__ = [
     "audio_enabled",
     "cue_path",
     "egg_enabled",
+    "enqueue_celebration",
     "force_enabled",
     "human_mode",
     "log_path_denied",
@@ -307,5 +598,6 @@ __all__ = [
     "play_cue",
     "play_deploy_audio",
     "print_banner",
+    "run_egg_queue",
     "send_notification",
 ]

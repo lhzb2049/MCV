@@ -418,12 +418,15 @@ def main(argv: list[str] | None = None) -> int:
         ):
             branding.print_banner(tty=tty, quiet=args.quiet, json_mode=args.json)
             # 音频素材属于 MCV 基础仓库（base vehicle），不是目标项目根。
-            branding.play_deploy_audio(
-                base_root, tty=tty, quiet=args.quiet, json_mode=args.json
-            )
             msg = onboarding.step_message("unfold", detail=str(root))
-            branding.send_notification(
-                msg["title"], msg["message"], tty=tty, quiet=args.quiet, json_mode=args.json
+            branding.enqueue_celebration(
+                base_root,
+                msg["cue"],
+                msg["title"],
+                msg["message"],
+                tty=tty,
+                quiet=args.quiet,
+                json_mode=args.json,
             )
         if not getattr(args, "silent", False):
             print(json.dumps(payload, ensure_ascii=False))
