@@ -768,7 +768,15 @@ class TestCliAndBranding(unittest.TestCase):
         env = {
             k: v
             for k, v in os.environ.items()
-            if k not in {"CI", "GITHUB_ACTIONS", "TF_BUILD", "MCV_EASTER_EGG", "MCV_DEPLOY_AUDIO"}
+            if k
+            not in {
+                "CI",
+                "GITHUB_ACTIONS",
+                "TF_BUILD",
+                "MCV_EASTER_EGG",
+                "MCV_DEPLOY_AUDIO",
+                "MCV_EGG_FORCE",
+            }
         }
         fresh = Path(self.td.name) / "fresh" / "nested"
         fresh_json = Path(self.td.name) / "fresh-json"
@@ -830,7 +838,19 @@ class TestCliAndBranding(unittest.TestCase):
 
 class TestBranding(unittest.TestCase):
     def _env(self, **extra):
-        env = {k: v for k, v in os.environ.items() if k not in {"CI", "GITHUB_ACTIONS", "TF_BUILD", "MCV_EASTER_EGG", "MCV_DEPLOY_AUDIO"}}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in {
+                "CI",
+                "GITHUB_ACTIONS",
+                "TF_BUILD",
+                "MCV_EASTER_EGG",
+                "MCV_DEPLOY_AUDIO",
+                "MCV_EGG_FORCE",
+            }
+        }
         env.update(extra)
         return mock.patch.dict(os.environ, env, clear=True)
 
@@ -847,6 +867,29 @@ class TestBranding(unittest.TestCase):
             env_ci = self._env(MCV_EASTER_EGG="1", CI="1")
             with env_ci:
                 self.assertFalse(branding.print_banner(io.StringIO(), tty=True))
+
+    def test_egg_force_enables_audio_and_notifications_without_tty(self):
+        with self._env(MCV_EASTER_EGG="1", MCV_EGG_FORCE="1"):
+            self.assertTrue(branding.force_enabled())
+            self.assertTrue(branding.human_mode(False, False, False))
+            self.assertTrue(branding.audio_enabled(False, False, False))
+            # 显式 --quiet / --json 仍然关闭彩蛋；force 只放宽 tty/CI。
+            self.assertFalse(branding.human_mode(False, True, False))
+            self.assertFalse(branding.human_mode(False, False, True))
+            self.assertFalse(branding.audio_enabled(False, False, True))
+            # 横幅会污染 stdout，所以即使 force 也只在 TTY 打印。
+            self.assertFalse(branding.print_banner(io.StringIO(), tty=False))
+            self.assertTrue(branding.print_banner(io.StringIO(), tty=True))
+            if sys.platform == "win32":
+                with mock.patch(
+                    "mcv.branding._run_powershell_detached", return_value=True
+                ) as launch:
+                    self.assertTrue(branding.play_cue(ROOT, "connect-success", tty=False))
+                    self.assertTrue(branding.send_notification("T", "M", tty=False))
+                    self.assertEqual(launch.call_count, 2)
+        with self._env(MCV_EASTER_EGG="0", MCV_EGG_FORCE="1"):
+            self.assertFalse(branding.human_mode(False, False, False))
+            self.assertFalse(branding.audio_enabled(False, False, False))
 
     def test_egg_disabled_and_log_messages(self):
         with self._env(MCV_EASTER_EGG="1"):

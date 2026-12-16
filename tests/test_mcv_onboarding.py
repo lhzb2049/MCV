@@ -22,7 +22,15 @@ def _clean_env(**extra):
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in {"CI", "GITHUB_ACTIONS", "TF_BUILD", "MCV_EASTER_EGG", "MCV_DEPLOY_AUDIO"}
+        if k
+        not in {
+            "CI",
+            "GITHUB_ACTIONS",
+            "TF_BUILD",
+            "MCV_EASTER_EGG",
+            "MCV_DEPLOY_AUDIO",
+            "MCV_EGG_FORCE",
+        }
     }
     env["MCV_EASTER_EGG"] = "1"
     env.update(extra)

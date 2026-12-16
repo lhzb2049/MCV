@@ -165,7 +165,7 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 
 - **首次正式展开完成后**：`mcv init` 实际创建了骨架文件（新项目首次展开）时，若交互 TTY 且非 `--json` / `--quiet` / CI，打印三行启动横幅，并启动一个 **detached 子进程**播放 `assets/mcv_deploy.wav`（基础仓库已带，1.88s 单声道 22050Hz 16-bit）；子进程同步播放、父 CLI 不等待，避免 daemon 线程随进程退出被杀死导致无声。重复 `init`、普通命令、`--json` / `--quiet` 均不打印横幅 / 不自动播放；`--root` 指向新文件夹时音频素材仍取自 MCV 基础仓库的 `assets/`。
 - 音频文件缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞主流程。
-- 环境：`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制调度音频。
+- 环境：`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制调度音频；`MCV_EGG_FORCE=1` 允许 agent / 非 TTY 触发语音 + 通知（仍尊重 `--quiet` / `--json` 与 `MCV_EASTER_EGG=0`；三行横幅仍只在真实 TTY 打印，避免污染 JSON / 管道）。
 - `[AT FIELD] path_escape rejected — write_scope violated`：越界人类 stderr；`[TERMINAL DOGMA] override refused — fail-closed`：`mcv/branding.py` 提供的日志 helper。
 - `mcv --version` / `moss --version`：`MCV 1.0.0 (MOSS-Lite compatible) — answer=42, towel=onboard`。
 - **6 步展开清单（完整教程在 `AGENTS.md` 第 0 节）**：`repo → env → verify → unfold → task → subagent`。每步成功对应语音 + 文字通知：`connect-success.mp3`（仓库 / 子代理）、`pair-success.mp3`（环境 / 第一任务）、`lesson-found.mp3`（系统自检）、`mcv_deploy.wav`（正式展开）；任何一步失败可用 `--failed` 触发 `failure-warning.mp3`。`python -m mcv checklist` 列出清单，`python -m mcv celebrate <step> [--failed] [--detail ...]` 手动点火；`mcv doctor` 只读检查 repo / Python / Node / Git / Bash；`verify.sh` 全绿后自动 `celebrate verify`，首次 `init` 自动 `celebrate unfold` 的横幅、音频与通知。语音素材与 Apache-2.0 许可见 `assets/voice/README.md`。文字彩蛋通过 Windows Toast（Linux `notify-send`）通知展示。

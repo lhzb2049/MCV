@@ -6,7 +6,7 @@
 ## 0. 新用户教程：从拉取仓库到 MCV 展开（任务清单）
 
 > 这是整个 MCV 展开环节的 6 步清单。每一步都有对应的**语音彩蛋**（`assets/mcv_deploy.wav` 或 `assets/voice/*.mp3`）与**文字彩蛋**（系统通知）。
-> 语音与通知只在交互 TTY、非 `--json` / `--quiet` / CI 时触发；`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制语音。
+> 语音与通知默认只在交互 TTY、非 `--json` / `--quiet` / CI 时触发；`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制语音；agent / 非 TTY 可显式设 `MCV_EGG_FORCE=1` 触发语音 + 通知（横幅仍只在 TTY 打印，见 0.8）。
 > 手动点火器：`python -m mcv celebrate <step>`；失败分支 `--failed` 播放 `failure-warning.mp3`；`--detail "..."` 追加动态细节（如测试数量 / task_id）。`python -m mcv checklist` 可随时打印机器可读的清单。
 
 ### 0.1 拉取仓库与入口确认（step=repo）
@@ -49,8 +49,8 @@ bash scripts/verify.sh               # Windows 用 Git Bash（或 D:\Git\bin\bas
 # 仅单测：bash scripts/verify.sh fast
 ```
 
-当前应看到：65 tests OK、插件冒烟 28 PASS、文档 9 文件 / 65、MCV 隔离自检通过、`✅ 全部通过`。
-交互终端里脚本全绿后会自动执行 `python -m mcv celebrate verify --silent`：`assets/voice/lesson-found.mp3` + 通知「系统自检通过：门禁、黑板、检索、插件冒烟全部正常。」；非 TTY / CI 静默。也可以手动执行 `python -m mcv celebrate verify`。
+当前应看到：66 tests OK、插件冒烟 28 PASS、文档 9 文件 / 66、MCV 隔离自检通过、`✅ 全部通过`。
+交互终端里脚本全绿后会自动执行 `python -m mcv celebrate verify --silent`：`assets/voice/lesson-found.mp3` + 通知「系统自检通过：门禁、黑板、检索、插件冒烟全部正常。」；默认非 TTY / CI 静默，显式设 `MCV_EGG_FORCE=1` 时脚本内的自动 celebrate 也会触发。也可以手动执行 `python -m mcv celebrate verify`。
 
 ### 0.4 正式展开一个新目录（step=unfold）
 
@@ -91,12 +91,31 @@ python -m mcv celebrate task --detail "T-001"    # pair-success.mp3 + 文字通�
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 1 | `repo` | 仓库可读、`python -m mcv --version` 可运行 | `python -m mcv celebrate repo` | `connect-success.mp3` | 基地车已到位：… |
 | 2 | `env` | `python -m mcv doctor` 全绿 | `python -m mcv celebrate env` | `pair-success.mp3` | 本机环境就绪：Python / Node / Git / Bash 检查通过。 |
-| 3 | `verify` | `bash scripts/verify.sh` 全绿（65 tests / 28 PASS / 9 文件） | 脚本末尾自动；或 `python -m mcv celebrate verify` | `lesson-found.mp3` | 系统自检通过：门禁、黑板、检索、插件冒烟全部正常。 |
+| 3 | `verify` | `bash scripts/verify.sh` 全绿（66 tests / 28 PASS / 9 文件） | 脚本末尾自动；或 `python -m mcv celebrate verify` | `lesson-found.mp3` | 系统自检通过：门禁、黑板、检索、插件冒烟全部正常。 |
 | 4 | `unfold` | 新目录首次 `init` 的 `created` 非空 | 自动（首次 `init`） | `assets/mcv_deploy.wav` | Geofront 展开完成：新目录骨架已创建，可以开始接任务。 |
 | 5 | `task` | `gate` 绿 + `evidence` 入 `FACTS` + `check-scope` 通过 | `python -m mcv celebrate task --detail T-001` | `pair-success.mp3` | 第一条门禁通过：合同、证据、黑板闭环成功。 |
 | 6 | `subagent` | 宿主 `subagent` 返回回执；插件工具已加载 | `python -m mcv celebrate subagent` | `connect-success.mp3` | Misaka Network 子代理派遣正常，已返回回执。 |
 
 任一步失败：`python -m mcv celebrate <step> --failed` → 播放 `failure-warning.mp3` 并显示失败通知（这些语音来自本地 MisakaNet 的 voice cues，已随仓库提交到 `assets/voice/`，来源与许可见 `assets/voice/README.md`）。`python -m mcv checklist` 返回与上表一致的 JSON 清单。
+
+### 0.8 非交互 agent、多 clone 与 TLS 排障
+
+- **agent / 非 TTY 触发彩蛋**：工具终端里 `sys.stdout.isatty()` 为 false，`celebrate` 仍返回 `ok:true` 但 `audio_scheduled:false`、`notification_scheduled:false` 是默认保护，不是失败。要让 agent 替人类真正播放语音 + 发通知，显式设 `MCV_EGG_FORCE=1`：
+
+  ```bash
+  MCV_EGG_FORCE=1 python -m mcv celebrate repo
+  MCV_EGG_FORCE=1 python -m mcv celebrate verify
+  ```
+
+  ```powershell
+  $env:MCV_EGG_FORCE = "1"
+  python -m mcv celebrate repo
+  Remove-Item Env:MCV_EGG_FORCE    # 用完后恢复默认
+  ```
+
+  `MCV_EGG_FORCE` 只放宽 TTY / CI 限制；仍尊重 `--quiet` / `--json` 与 `MCV_EASTER_EGG=0`，且三行横幅仍只在真实 TTY 打印，避免污染 agent / 管道的 JSON。用完整 `verify.sh` 时同样可 `MCV_EGG_FORCE=1 bash scripts/verify.sh`。
+- **多 clone 的 `mcv` 工具 root**：dsh 插件默认 `projectDir` = **已安装插件目录的上一级**，不是当前会话工作目录。若 profile 仍链接旧 clone（如 `D:/MOSS-Lite/dsh-plugin`），`mcv(action="status")` 读写的仍是旧 clone 的黑板。新 clone 里请用 CLI `python -m mcv --root <新clone>`；或从新 clone 重新 install 插件 / 配置 `projectDir`。本机当前目录与 profile 链接仍为 `D:\MOSS-Lite`，这是预期。
+- **TLS / 拉取失败**：`git clone` 的 TLS 错误是网络/证书环境问题，不是仓库故障。优先用 `git clone --depth 1 https://github.com/lhzb2049/MCV.git`；完整历史不是展开必需。若用 ZIP 下载（没有 `.git`），`mcv check-scope` 的默认 `git status` 输入会不可用，需要真正 clone 或自行 `git init`。
 
 ## 1. 硬性约束（违反即失败）
 

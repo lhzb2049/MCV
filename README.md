@@ -85,7 +85,7 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 | AT Field | `check-scope` 比对 `write_scope` 与显式路径或 `git status`；越界 `path_denied`（exit 2）+ scope 证据 + 人类日志 |
 | 检索 | internal BM25-like（CJK bigram + ASCII）；skills 索引摘要 → `full_ref` 全文；external 单源抓取落盘、标记 `untrusted`、带预算 / provenance |
 | HITL | 模型不能自批 `approve`；MCV 不执行高危动作，宿主 approval 负责；`handoff` 是结构化的人类裁决单，不是审批替代品 |
-| 彩蛋 | 6 步展开清单见 [AGENTS.md](AGENTS.md)：`mcv celebrate <step>` 播放 `assets/voice/*.mp3` + 系统通知；首次 `mcv init` 自动横幅 + `mcv_deploy.wav` + 通知；`verify.sh` 成功自动 `lesson-found.mp3`；`MCV_EASTER_EGG=0` 全关 |
+| 彩蛋 | 6 步展开清单见 [AGENTS.md](AGENTS.md)：`mcv celebrate <step>` 播放 `assets/voice/*.mp3` + 系统通知；首次 `mcv init` 自动横幅 + `mcv_deploy.wav` + 通知；`verify.sh` 成功自动 `lesson-found.mp3`；`MCV_EASTER_EGG=0` 全关；agent / 非 TTY 可显式 `MCV_EGG_FORCE=1` 触发语音 + 通知（横幅仍只在 TTY 打印） |
 
 ## 文档
 

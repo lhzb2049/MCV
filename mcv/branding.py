@@ -31,10 +31,25 @@ def is_ci() -> bool:
     return any(os.environ.get(key) for key in ("CI", "GITHUB_ACTIONS", "TF_BUILD"))
 
 
-def human_mode(tty: bool, quiet: bool, json_mode: bool) -> bool:
-    """Only interactive humans see the toy output; JSON/CI stays clean."""
+def force_enabled() -> bool:
+    """Explicit opt-in for agent / non-TTY sessions to fire out-of-band eggs."""
 
-    return egg_enabled() and bool(tty) and not quiet and not json_mode and not is_ci()
+    value = os.environ.get("MCV_EGG_FORCE", "").strip().lower()
+    return value in {"1", "true", "on", "yes"}
+
+
+def human_mode(tty: bool, quiet: bool, json_mode: bool) -> bool:
+    """Interactive humans by default; MCV_EGG_FORCE explicitly allows non-TTY agents.
+
+    Force still respects --quiet / --json and MCV_EASTER_EGG=0. It only relaxes
+    the tty/CI requirement for out-of-band audio + OS notifications.
+    """
+
+    if not egg_enabled() or quiet or json_mode:
+        return False
+    if force_enabled():
+        return True
+    return bool(tty) and not is_ci()
 
 
 def print_banner(
@@ -44,7 +59,9 @@ def print_banner(
     quiet: bool = False,
     json_mode: bool = False,
 ) -> bool:
-    if not human_mode(tty, quiet, json_mode):
+    # Banner is in-band stdout text: never emit it into a pipe / non-TTY even
+    # under MCV_EGG_FORCE (audio + notification are out-of-band and may fire).
+    if not bool(tty) or not human_mode(tty, quiet, json_mode):
         return False
     target = stream if stream is not None else sys.stdout
     target.write("\n".join(BANNER_LINES) + "\n")
@@ -271,6 +288,7 @@ __all__ = [
     "audio_enabled",
     "cue_path",
     "egg_enabled",
+    "force_enabled",
     "human_mode",
     "log_path_denied",
     "log_terminal_dogma",

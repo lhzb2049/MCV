@@ -9,3 +9,4 @@
 
 - `MCV_EASTER_EGG=0`：关闭横幅 / 音频 / 彩蛋日志；
 - `MCV_DEPLOY_AUDIO=1`：强制调度部署音频（仍不阻塞主流程）。
+- `MCV_EGG_FORCE=1`：显式允许 agent / 非 TTY 会话触发语音 + 系统通知（只放宽 TTY / CI；仍尊重 `--quiet` / `--json` 与 `MCV_EASTER_EGG=0`；横幅仍只在真实 TTY 打印）。

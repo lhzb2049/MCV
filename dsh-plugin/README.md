@@ -15,7 +15,9 @@
 
 GUI：**Plugins → Add plugin** → 选择本目录。Agent：`plugin_manager(action="install_bundle", target="<仓库目录>\dsh-plugin")`。
 
-> 本次改造只改仓库文件，没有重启 / 重装运行中的 dsh；需要重载插件或新开 dsh 会话后才会出现 `mcv` / 别名工具。未在现有 Web GUI 会话中验证加载。
+已在重启后的 Web GUI 会话中验证：`mcv(action="status")` 与 `moss(action="status")` 均可调用并返回 `ok:true`。改动插件后仍需重载插件或新开 dsh 会话。
+
+> `projectDir` 默认取**已安装插件目录的上一级**（不是当前会话工作目录）。如果 profile 仍链接旧 clone，`mcv` 工具读写的就是旧 clone 的黑板；在新 clone 里请用 CLI `python -m mcv --root <新clone>`，或从新 clone 重新 install 插件 / 配置 `projectDir`。
 
 ## 配置
 

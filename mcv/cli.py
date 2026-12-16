@@ -153,7 +153,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("doctor", help="检查本机 Python / Node / Git / Bash 与仓库结构（只读）")
     p.set_defaults(func=_cmd_doctor)
 
-    p = sub.add_parser("celebrate", help="为 MCV 展开清单的某一步播放语音彩蛋并发送文字通知")
+    p = sub.add_parser(
+        "celebrate",
+        help="为 MCV 展开清单的某一步播放语音彩蛋并发送文字通知（交互 TTY；agent 非 TTY 可设 MCV_EGG_FORCE=1）",
+    )
     p.add_argument("step", choices=[item["id"] for item in onboarding.CHECKLIST])
     p.add_argument("--failed", action="store_true", help="失败分支：播放 failure-warning 并显示失败文字")
     p.add_argument("--detail", default="", help="附加到通知末尾的动态细节（如测试数量 / task id）")

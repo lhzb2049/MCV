@@ -28,7 +28,9 @@ mcv/cli.py → contracts / gate / board / warden / retrieval
 - Agent / CLI：`plugin_manager(action="install_bundle", target="<仓库目录>\dsh-plugin")`（已安装时沿用现有安装）；
 - 配置模板：`dsh-plugin/cordis.patch.yml`（`projectDir` 留空自动取仓库根；`python` 默认 `python`；`timeoutMs` 默认 600000）。
 
-> **本次改造只改仓库文件，没有重启 / 重装运行中的 dsh，也没有在现有 Web GUI 会话里验证 `mcv` 已加载。** dsh Host 插件与 client bundle 不同，没有自动 HMR；需要重载插件或新开 dsh 会话后再按第 2 节确认。
+> 已在重启后的 Web GUI 会话中验证：`mcv(action="status")` 与 `moss(action="status")` 均可调用并返回 `ok:true`。dsh Host 插件与 client bundle 不同，没有自动 HMR；改动插件后仍需重载插件或新开 dsh 会话再按第 2 节确认。
+
+> **多 clone 注意：** 插件默认 `projectDir` 是**已安装插件目录的上一级**，不是当前会话工作目录。若 profile 仍链接旧 clone，`mcv` 工具读写的就是旧 clone 的黑板；在新 clone 里请用 CLI `python -m mcv --root <新clone>`，或从新 clone 重新 install 插件 / 配置 `projectDir`。当前本机 profile 仍链接 `D:/MOSS-Lite/dsh-plugin`，这是预期。
 
 ## 2. 验证加载
 
