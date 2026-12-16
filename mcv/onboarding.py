@@ -20,7 +20,7 @@ CHECKLIST: list[dict[str, Any]] = [
         "order": 1,
         "title": "拉取仓库成功",
         "goal": "git clone 后仓库结构完整：mcv/、gates/、tests/、scripts/、assets/ 可读。",
-        "command": "git clone https://github.com/lhzb2049/MOSS-Lite.git && cd MOSS-Lite && python -m mcv doctor",
+        "command": "git clone https://github.com/lhzb2049/MCV.git && cd MCV && python -m mcv doctor",
         "cue": "connect-success",
         "notification": "基地车已到位：mcv/、gates/、tests/、assets/ 齐全，准备检查本机环境。",
         "failure": "仓库文件不齐或无法读取；请重新克隆并检查目录。",

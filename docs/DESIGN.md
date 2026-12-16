@@ -24,7 +24,7 @@
 ## 2. 目录结构
 
 ```text
-MOSS-Lite/
+MCV/
 ├─ mcv/                    # MCV 薄层（Python 标准库）
 │  ├─ contracts.py         # TaskContract 解析 / 校验 / 渲染
 │  ├─ gate.py              # 确定性门禁引擎

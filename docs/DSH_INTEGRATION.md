@@ -24,8 +24,8 @@ mcv/cli.py → contracts / gate / board / warden / retrieval
 
 插件包在 `dsh-plugin/`（`package.json` 声明 `dsh.bundle.patch`）。
 
-- GUI：**Plugins → Add plugin** → 选择目录 `D:\MOSS-Lite\dsh-plugin`；
-- Agent / CLI：`plugin_manager(action="install_bundle", target="D:\MOSS-Lite\dsh-plugin")`（已安装时沿用现有安装）；
+- GUI：**Plugins → Add plugin** → 选择目录 `<仓库目录>\dsh-plugin`；
+- Agent / CLI：`plugin_manager(action="install_bundle", target="<仓库目录>\dsh-plugin")`（已安装时沿用现有安装）；
 - 配置模板：`dsh-plugin/cordis.patch.yml`（`projectDir` 留空自动取仓库根；`python` 默认 `python`；`timeoutMs` 默认 600000）。
 
 > **本次改造只改仓库文件，没有重启 / 重装运行中的 dsh，也没有在现有 Web GUI 会话里验证 `mcv` 已加载。** dsh Host 插件与 client bundle 不同，没有自动 HMR；需要重载插件或新开 dsh 会话后再按第 2 节确认。

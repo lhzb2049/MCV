@@ -1,6 +1,6 @@
-# MCV — Misaka-CentralDogma-Vehicle
+# MCV — Misaka-CentralDogma-Vehicle（御坂-中央教条-基地车）
 
-> **可验证格式塔 Harness / 数字蜂群基地车** —— 宿主优先 · TaskContract · 确定性门禁 · 极简黑板 · 证据链 · 按需检索。
+> **副标题：可验证格式塔 Harness / 数字蜂群基地车** —— 宿主优先 · TaskContract · 确定性门禁 · 极简黑板 · 证据链 · 按需检索。
 
 MCV 是一层薄的、可迁移的工作制度：宿主（dsh / Cursor / Claude Code / Codex / WorkBuddy 等）负责沙箱、权限审批、子 Agent 与执行循环；工蜂在 `write_scope`（AT Field）内宽进试错；出口只认**确定性门禁退出码 + 证据**；只有绿证据才能追加事实；只有重试超限 / 真歧义 / 高危才生成 Handoff 叫醒人类（Terminal Dogma）。
 

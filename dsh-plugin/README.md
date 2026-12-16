@@ -13,7 +13,7 @@
 
 ## 安装 / 重载
 
-GUI：**Plugins → Add plugin** → 选择本目录。Agent：`plugin_manager(action="install_bundle", target="D:\MOSS-Lite\dsh-plugin")`。
+GUI：**Plugins → Add plugin** → 选择本目录。Agent：`plugin_manager(action="install_bundle", target="<仓库目录>\dsh-plugin")`。
 
 > 本次改造只改仓库文件，没有重启 / 重装运行中的 dsh；需要重载插件或新开 dsh 会话后才会出现 `mcv` / 别名工具。未在现有 Web GUI 会话中验证加载。
 

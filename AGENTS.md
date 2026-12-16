@@ -12,8 +12,8 @@
 ### 0.1 拉取仓库与入口确认（step=repo）
 
 ```bash
-git clone https://github.com/lhzb2049/MOSS-Lite.git
-cd MOSS-Lite
+git clone https://github.com/lhzb2049/MCV.git
+cd MCV
 python -m mcv --version
 python -m mcv checklist
 python -m mcv celebrate repo        # connect-success.mp3 + 文字通知

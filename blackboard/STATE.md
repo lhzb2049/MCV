@@ -1,6 +1,6 @@
 # Blackboard State
 
-- project: MOSS-Lite
+- project: MCV
 - goal:
 - active_task:
 - current_stage: idle
