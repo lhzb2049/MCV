@@ -42,7 +42,7 @@ MOSS-Lite/
 ├─ toolbox/INDEX.md        # 稳定尺规索引（摘要 + full_ref 全文）
 ├─ moss/                   # 导航 INDEX.md + `python -m moss` 兼容别名
 ├─ lessons.jsonl           # 成功 SOP / 失败反例，一行一条
-├─ assets/README.md        # 本地音频彩蛋说明（wav 不入库）
+├─ assets/                  # mcv_deploy.wav 彩蛋音频（约 83KB）+ README.md
 ├─ docs/                   # DESIGN / HUMAN_PROTOCOL / RETRIEVAL / VERIFY / DSH_INTEGRATION
 ├─ dsh-plugin/             # 注册 mcv 工具 + moss 别名（Node 内置模块）
 ├─ tests/                  # test_mcv.py、test_mcv_retrieval.py
@@ -157,12 +157,12 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 
 - 人类协议见 `docs/HUMAN_PROTOCOL.md`：CR 显式化（模板 `contracts/CR-TEMPLATE.md`）、异步 Handoff、拒绝必须带理由 / 选项、偏好库与审批噪声控制。
 - **可进 Git（基因）**：`mcv/`、`gates/`、合同模板、`toolbox/`、`docs/`、测试、脚本、`moss/INDEX.md`、脱敏 `lessons.jsonl`。
-- **不进 Git（运行态 / 隐私 / 大文件）**：`.env` / Key；`evidence/`、`blackboard/tasks/`、具体 `handoff/T-*.json`、检索 `evidence_store/`、缓存、日志；单文件 >100MB 二进制 / 模型 / 音频（`assets/mcv_deploy.wav` 只留 README，wav 被 gitignore）。
+- **不进 Git（运行态 / 隐私 / 大文件）**：`.env` / Key；`evidence/`、`blackboard/tasks/`、具体 `handoff/T-*.json`、检索 `evidence_store/`、缓存、日志；单文件 >100MB 二进制 / 模型 / 音频。彩蛋音频 `assets/mcv_deploy.wav` 仅 83KB（1.88s），已随仓库提交。
 - 分支：`main` 稳定基因（可打 `known-good-YYYYMMDD`）；`lab/*` 本地试验田不上发；`project/<id>` 项目办公室，结束只合入脱敏教训与毕业尺规。
 
 ## 8. 彩蛋
 
-- 交互 TTY 且非 `--json` / `--quiet` / CI：`mcv` 命令打印三行启动横幅，并后台线程尝试播放 `assets/mcv_deploy.wav`；缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞。
+- 交互 TTY 且非 `--json` / `--quiet` / CI：`mcv` 命令打印三行启动横幅，并后台线程尝试播放 `assets/mcv_deploy.wav`（仓库已带，1.88s 单声道 22050Hz 16-bit）；缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞。
 - 环境：`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制调度音频。
 - `[AT FIELD] path_escape rejected — write_scope violated`：越界人类 stderr；`[TERMINAL DOGMA] override refused — fail-closed`：`mcv/branding.py` 提供的日志 helper。
 - `mcv --version` / `moss --version`：`MCV 1.0.0 (MOSS-Lite compatible) — answer=42, towel=onboard`。

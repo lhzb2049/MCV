@@ -62,7 +62,7 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 ├─ toolbox/INDEX.md        # 稳定尺规索引（摘要 + full_ref 全文）
 ├─ moss/                   # 导航 INDEX.md + python -m moss 兼容别名
 ├─ lessons.jsonl           # 成功 SOP / 失败反例，一行一条
-├─ assets/README.md        # 本地音频彩蛋说明（wav 不入库）
+├─ assets/                  # mcv_deploy.wav 彩蛋音频 + README.md 说明
 ├─ docs/                   # DESIGN / HUMAN_PROTOCOL / RETRIEVAL / VERIFY / DSH_INTEGRATION
 ├─ dsh-plugin/             # 注册 mcv 工具 + moss 别名（Node 内置模块）
 ├─ tests/                  # test_mcv.py、test_mcv_retrieval.py
