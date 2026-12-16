@@ -162,7 +162,7 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 
 ## 8. 彩蛋
 
-- **首次正式展开完成后**：`mcv init` 实际创建了骨架文件（新项目首次展开）时，若交互 TTY 且非 `--json` / `--quiet` / CI，打印三行启动横幅，并后台线程播放 `assets/mcv_deploy.wav`（基础仓库已带，1.88s 单声道 22050Hz 16-bit）。重复 `init`、普通命令、`--json` / `--quiet` 均不打印横幅 / 不自动播放；`--root` 指向新文件夹时音频素材仍取自 MCV 基础仓库的 `assets/`。
+- **首次正式展开完成后**：`mcv init` 实际创建了骨架文件（新项目首次展开）时，若交互 TTY 且非 `--json` / `--quiet` / CI，打印三行启动横幅，并启动一个 **detached 子进程**播放 `assets/mcv_deploy.wav`（基础仓库已带，1.88s 单声道 22050Hz 16-bit）；子进程同步播放、父 CLI 不等待，避免 daemon 线程随进程退出被杀死导致无声。重复 `init`、普通命令、`--json` / `--quiet` 均不打印横幅 / 不自动播放；`--root` 指向新文件夹时音频素材仍取自 MCV 基础仓库的 `assets/`。
 - 音频文件缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞主流程。
 - 环境：`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制调度音频。
 - `[AT FIELD] path_escape rejected — write_scope violated`：越界人类 stderr；`[TERMINAL DOGMA] override refused — fail-closed`：`mcv/branding.py` 提供的日志 helper。

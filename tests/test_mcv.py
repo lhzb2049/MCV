@@ -859,6 +859,30 @@ class TestBranding(unittest.TestCase):
             self.assertFalse(branding.play_deploy_audio(ROOT, tty=False))
         with self._env(MCV_EASTER_EGG="0"):
             self.assertFalse(branding.play_deploy_audio(ROOT, tty=True))
+        if sys.platform == "win32":
+            with self._env(MCV_EASTER_EGG="1"):
+                with mock.patch("mcv.branding.subprocess.Popen") as popen:
+                    self.assertTrue(branding.play_deploy_audio(ROOT, tty=True))
+                    self.assertEqual(popen.call_count, 1)
+                    argv = popen.call_args.args[0]
+                    kwargs = popen.call_args.kwargs
+                    self.assertEqual(argv[0], sys.executable)
+                    self.assertIn("-c", argv)
+                    self.assertIn("play_sync", argv[-2])
+                    self.assertEqual(argv[-1], str(ROOT.resolve()))
+                    self.assertTrue(
+                        kwargs["creationflags"] & getattr(subprocess, "DETACHED_PROCESS", 0)
+                    )
+                    self.assertTrue(
+                        kwargs["creationflags"] & getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                    )
+                import winsound
+
+                with mock.patch("winsound.PlaySound") as play_sound:
+                    branding.play_sync(ROOT)
+                    play_sound.assert_called_once_with(
+                        str(ROOT.resolve() / "assets" / "mcv_deploy.wav"), winsound.SND_FILENAME
+                    )
 
 
 class TestLessons(unittest.TestCase):

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
-import threading
 from pathlib import Path
 from typing import TextIO
 
@@ -59,15 +59,19 @@ def audio_enabled(tty: bool, quiet: bool = False, json_mode: bool = False) -> bo
     return human_mode(tty, quiet, json_mode)
 
 
-def _play(root: Path) -> None:
+def play_sync(asset_root: str | Path = ".") -> None:
+    """Blocking playback inside the current process (used by the detached worker)."""
+
     if sys.platform != "win32":
         return
+    root = Path(asset_root)
     try:
         import winsound  # type: ignore[import-not-found]
 
         wav = root / "assets" / "mcv_deploy.wav"
         if wav.is_file():
-            winsound.PlaySound(str(wav), winsound.SND_FILENAME | winsound.SND_ASYNC)
+            # 同步播放：本函数运行在独立的 detached 子进程里，不会阻塞 CLI 主进程。
+            winsound.PlaySound(str(wav), winsound.SND_FILENAME)
             return
         for frequency, duration in ((523, 100), (659, 100), (784, 140), (1047, 180)):
             winsound.Beep(frequency, duration)
@@ -83,13 +87,38 @@ def play_deploy_audio(
     quiet: bool = False,
     json_mode: bool = False,
 ) -> bool:
-    """Spawn a daemon thread; returns whether audio was scheduled."""
+    """Spawn a detached player process; returns whether audio was scheduled.
+
+    A daemon thread dies with the short-lived CLI before the sound finishes;
+    the detached child owns the blocking `winsound.PlaySound` call instead.
+    """
 
     if not audio_enabled(tty, quiet, json_mode):
         return False
-    thread = threading.Thread(target=_play, args=(Path(root),), daemon=True)
-    thread.start()
-    return True
+    if sys.platform != "win32":
+        return False
+    asset_root = str(Path(root).resolve())
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "from mcv.branding import play_sync; play_sync(sys.argv[1])"
+    )
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+    )
+    try:
+        subprocess.Popen(
+            [sys.executable, "-c", code, asset_root],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=asset_root,
+            creationflags=flags,
+            close_fds=True,
+        )
+        return True
+    except Exception:
+        # 彩蛋永远不能影响主流程；播放失败就静默。
+        return False
 
 
 def log_path_denied(stream: TextIO | None = None, *, enabled: bool = True) -> None:
@@ -116,6 +145,7 @@ __all__ = [
     "human_mode",
     "log_path_denied",
     "log_terminal_dogma",
+    "play_sync",
     "play_deploy_audio",
     "print_banner",
 ]
