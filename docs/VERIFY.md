@@ -13,13 +13,13 @@ bash scripts/verify.sh fast     # 仅 Python 单元测试
 
 ```text
 == 1/4 Python 单元测试 ==
-Ran 58 tests in 5.2s
+Ran 65 tests in 5.1s
 OK
 == 2/4 dsh 插件冒烟（Node） ==
 ...
 all plugin smoke checks passed
 == 3/4 文档漂移检查 ==
-文档检查通过（9 个文件，测试数量 58）
+文档检查通过（9 个文件，测试数量 65）
 == 4/4 MCV 运行态隔离自检 ==
 MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 
@@ -29,10 +29,33 @@ MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 插件冒烟共 **28 PASS**（`node dsh-plugin/test/tool_smoke.mjs`）。
 
 `verify.sh` 只跑仓库内可离线验证的门禁，不写仓库运行态：
-1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py`，58 tests；
+1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py` + `tests/test_mcv_onboarding.py`，65 tests；
 2. dsh 插件冒烟：只注册 `mcv` + `moss` 别名，覆盖所有 action 的端到端调用；
 3. `python scripts/check_docs.py`：链接 / 代码路径 / 必需文件 / 测试数量一致；
 4. `python scripts/check_isolation.py`：全量测试前后 `evidence/`、`blackboard/`、`handoff/T-*.json`、`lessons.jsonl`、检索运行态哈希不变与无新增。
+
+## 1.1 新用户教程 / 6 步展开清单（完整版在 `AGENTS.md` 第 0 节）
+
+```powershell
+python -m mcv --json checklist              # 6 个 step 的完成判据 + 语音 / 通知映射
+python -m mcv --json doctor                 # repo/python/node/git/bash 只读检查
+python -m mcv celebrate repo                # 交互 TTY 才会真的播放/通知
+python -m mcv celebrate verify --detail "65 tests / 28 PASS"
+python -m mcv celebrate subagent --failed   # failure-warning.mp3
+```
+
+彩蛋触发（只在交互 TTY、非 `--json` / `--quiet` / CI；`MCV_EASTER_EGG=0` 全关）：
+
+| step | 语音 | 文字通知 | 自动触发 |
+| --- | --- | --- | --- |
+| `repo` | `assets/voice/connect-success.mp3` | 基地车已到位… | 手动 `celebrate repo` |
+| `env` | `assets/voice/pair-success.mp3` | 本机环境就绪… | 手动 `celebrate env`（`doctor` 全绿后） |
+| `verify` | `assets/voice/lesson-found.mp3` | 系统自检通过… | `verify.sh` 成功 / 失败末尾自动 `--silent` |
+| `unfold` | `assets/mcv_deploy.wav` | Geofront 展开完成… | 首次 `mcv init` 自动（横幅 + 音频 + 通知） |
+| `task` | `assets/voice/pair-success.mp3` | 第一条门禁通过… | 手动 `celebrate task --detail T-001` |
+| `subagent` | `assets/voice/connect-success.mp3` | Misaka Network 子代理派遣正常… | 手动 `celebrate subagent` |
+
+任一步失败：`python -m mcv celebrate <step> --failed` → `assets/voice/failure-warning.mp3`。`celebrate --silent` 只抑制 JSON 输出，不关闭彩蛋；`verify.sh` 用它避免污染日志。通知走 Windows Toast（Linux 用 `notify-send`），语音用 detached 子进程（MP3 由 WPF MediaPlayer，WAV 由 winsound）。
 
 ## 2. 手动最小闭环（推荐临时目录）
 
@@ -73,6 +96,7 @@ python -m mcv --json --root $tmp check-scope --task T-001 --path "config/x.json"
 | `TestCliAndBranding` | `mcv` CLI 全闭环；红门禁 + retry 0 自动 Handoff；参数错误；TaskContract 外部检索权威；版本 / 别名；横幅 / 音频只在首次成功展开且交互条件满足时生效、重复 init / 普通命令静默；日志开关 |
 | `TestLessons` | lessons 追加 / 读取、校验、缺尾部换行修复 |
 | `TestMcvRetrieval` | 中文 internal 排序与 provenance；空 / 非法输入回退；top_k 与预算截断；`allow_full_ref`；行锚点回读 / 路径安全；skills 两级与角色标签、代码块模板不产生幽灵技能；旧 registry 不再索引；TaskContract 外部策略权威；本地 / HTTP(fetcher) 外部证据落盘、HTML 清理、untrusted；抓取失败回退；`scope=all`；长文 chunk 回读 |
+| `TestChecklist`（onboarding） | 6 步清单与已提交语音存在；成功 / 失败文案与未知 step；doctor 的 repo/python/node/git/bash 检查；emit_step 调度 cue + 通知；play_cue 的 detached PowerShell MediaPlayer 参数；send_notification 的 Toast 参数与 human_mode 门控；CLI checklist / doctor / celebrate / --silent |
 
 插件冒烟覆盖：只注册 `mcv` + `moss`；schema / render；`status/new_task/retrieve/full_ref/gate/promote_fact/check_scope/handoff` 端到端；外部检索被合同拒绝；AT Field 越界；旧 `moss` 参数返回 `legacy_api_removed`。
 

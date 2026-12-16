@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +19,7 @@ BANNER_LINES = [
 AT_FIELD_DENIED = "[AT FIELD] path_escape rejected — write_scope violated"
 TERMINAL_DOGMA_REFUSED = "[TERMINAL DOGMA] override refused — fail-closed"
 VERSION_LINE = "MCV 1.0.0 (MOSS-Lite compatible) — answer=42, towel=onboard"
+VOICE_CUES = ("connect-success", "pair-success", "lesson-found", "failure-warning")
 
 
 def egg_enabled() -> bool:
@@ -57,6 +61,48 @@ def audio_enabled(tty: bool, quiet: bool = False, json_mode: bool = False) -> bo
     if os.environ.get("MCV_DEPLOY_AUDIO", "").strip().lower() in {"1", "true", "on", "yes"}:
         return True
     return human_mode(tty, quiet, json_mode)
+
+
+def cue_path(asset_root: str | Path, cue: str) -> Path:
+    """Map a checklist cue name to its committed asset (deploy is the WAV easter egg)."""
+
+    root = Path(asset_root)
+    if cue in {"deploy", "mcv_deploy"}:
+        return root / "assets" / "mcv_deploy.wav"
+    if cue not in VOICE_CUES:
+        raise ValueError(f"未知彩蛋语音：{cue!r}")
+    return root / "assets" / "voice" / f"{cue}.mp3"
+
+
+def _spawn_detached(argv: list[str], cwd: str | None = None) -> None:
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+    )
+    subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=cwd,
+        creationflags=flags,
+        close_fds=True,
+    )
+
+
+def _run_powershell_detached(script: str, cwd: str | None = None) -> bool:
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    _spawn_detached(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-STA",
+            "-EncodedCommand",
+            encoded,
+        ],
+        cwd=cwd,
+    )
+    return True
 
 
 def play_sync(asset_root: str | Path = ".") -> None:
@@ -121,6 +167,87 @@ def play_deploy_audio(
         return False
 
 
+def play_cue(
+    asset_root: str | Path,
+    cue: str,
+    *,
+    tty: bool,
+    quiet: bool = False,
+    json_mode: bool = False,
+) -> bool:
+    """Play an MP3 checklist cue in a detached WPF MediaPlayer child (Windows)."""
+
+    if not audio_enabled(tty, quiet, json_mode):
+        return False
+    if sys.platform != "win32" or cue not in VOICE_CUES:
+        return False
+    path = cue_path(asset_root, cue)
+    if not path.is_file():
+        return False
+    path_b64 = base64.b64encode(str(path.resolve()).encode("utf-8")).decode("ascii")
+    ps = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "Add-Type -AssemblyName PresentationCore; "
+        f"$path=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{path_b64}')); "
+        "$p=New-Object System.Windows.Media.MediaPlayer; "
+        "$p.Open([Uri]$path); $p.Play(); "
+        "$n=0; while(-not $p.NaturalDuration.HasTimeSpan -and $n -lt 80){ "
+        "Start-Sleep -Milliseconds 100; $n++ }; "
+        "if($p.NaturalDuration.HasTimeSpan){ "
+        "Start-Sleep -Milliseconds ([int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 400) "
+        "} else { Start-Sleep -Milliseconds 5500 }; $p.Close()"
+    )
+    try:
+        return _run_powershell_detached(ps, cwd=str(Path(asset_root).resolve()))
+    except Exception:
+        return False
+
+
+def send_notification(
+    title: str,
+    message: str,
+    *,
+    tty: bool,
+    quiet: bool = False,
+    json_mode: bool = False,
+) -> bool:
+    """Show a text easter egg through OS notifications (Windows Toast / notify-send)."""
+
+    if not human_mode(tty, quiet, json_mode):
+        return False
+    title = str(title)
+    message = str(message)
+    try:
+        if sys.platform == "win32":
+            payload = json.dumps(
+                {"title": title, "message": message}, ensure_ascii=False
+            ).encode("utf-8")
+            data_b64 = base64.b64encode(payload).decode("ascii")
+            ps = (
+                "$ErrorActionPreference='SilentlyContinue'; "
+                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+                "ContentType = WindowsRuntime] | Out-Null; "
+                "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
+                "ContentType = WindowsRuntime] | Out-Null; "
+                f"$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data_b64}')) "
+                "| ConvertFrom-Json; "
+                "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
+                "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
+                "$x=$t.GetElementsByTagName('text'); "
+                "$x.Item(0).AppendChild($t.CreateTextNode([string]$d.title)) | Out-Null; "
+                "$x.Item(1).AppendChild($t.CreateTextNode([string]$d.message)) | Out-Null; "
+                "$toast=[Windows.UI.Notifications.ToastNotification]::new($t); "
+                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('MCV').Show($toast)"
+            )
+            return _run_powershell_detached(ps)
+        if sys.platform.startswith("linux") and shutil.which("notify-send"):
+            _spawn_detached(["notify-send", title, message])
+            return True
+    except Exception:
+        return False
+    return False
+
+
 def log_path_denied(stream: TextIO | None = None, *, enabled: bool = True) -> None:
     if not enabled or not egg_enabled():
         return
@@ -140,12 +267,16 @@ __all__ = [
     "BANNER_LINES",
     "TERMINAL_DOGMA_REFUSED",
     "VERSION_LINE",
+    "VOICE_CUES",
     "audio_enabled",
+    "cue_path",
     "egg_enabled",
     "human_mode",
     "log_path_denied",
     "log_terminal_dogma",
     "play_sync",
+    "play_cue",
     "play_deploy_audio",
     "print_banner",
+    "send_notification",
 ]

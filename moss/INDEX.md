@@ -10,6 +10,8 @@
 - `toolbox/INDEX.md`: 稳定尺规索引（一级摘要；入围后用 `full_ref` 回读全文）
 - `mcv/retrieval/`: 统一检索入口（internal / skills / external）
 - `mcv/cli.py`: `mcv` 命令入口（`python -m mcv` / `moss` 别名同用）
+- `mcv/onboarding.py`: 6 步展开清单 `mcv checklist`、环境检查 `mcv doctor`、彩蛋点火器 `mcv celebrate <step>`（语音 + 系统通知）
+- `AGENTS.md` 第 0 节：新用户完整教程与 6 步任务清单；所有彩蛋语音在 `assets/voice/`
 - `docs/DESIGN.md`: 设计总览与边界
 - `docs/HUMAN_PROTOCOL.md`: 人类协议（CR / 异步 Handoff / 拒绝带理由）
 - `docs/RETRIEVAL.md`: 检索子系统、证据链与失败回退

@@ -6,6 +6,8 @@ MCV 是一层薄的、可迁移的工作制度：宿主（dsh / Cursor / Claude 
 
 **入口：** `python -m mcv` / `mcv.cmd` / `bin/mcv`；兼容别名 `moss`（`moss.cmd` / `bin/moss` / `python -m moss`）转到同一 CLI。dsh 插件提供 `mcv` 工具与 `moss` 别名工具。旧 MOSS-Lite 重型引擎已移除。
 
+**新用户从这里开始：** [AGENTS.md](AGENTS.md) 第 0 节是完整教程与 6 步任务清单（拉取仓库 → 本机环境 → 系统自检 → 正式展开 → 第一条任务 → 子代理派遣）。每一步都有语音 + 系统通知彩蛋；`python -m mcv checklist` 可打印机器可读清单。
+
 ## 快速开始（零依赖）
 
 ```bash
@@ -51,6 +53,7 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 │  ├─ board.py             # STATE / FACTS / tasks / handoff
 │  ├─ warden.py            # AT Field：write_scope 边界检查
 │  ├─ lessons.py           # lessons.jsonl
+│  ├─ onboarding.py        # 6 步展开清单、doctor、步骤彩蛋、OS 通知
 │  ├─ branding.py          # 横幅 / 音频彩蛋（TTY / JSON / CI 安全）
 │  ├─ cli.py / __main__.py # `python -m mcv`
 │  └─ retrieval/           # 检索薄层：internal / skills / external
@@ -62,10 +65,10 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 ├─ toolbox/INDEX.md        # 稳定尺规索引（摘要 + full_ref 全文）
 ├─ moss/                   # 导航 INDEX.md + python -m moss 兼容别名
 ├─ lessons.jsonl           # 成功 SOP / 失败反例，一行一条
-├─ assets/                  # mcv_deploy.wav 彩蛋音频 + README.md 说明
+├─ assets/                  # mcv_deploy.wav + assets/voice/*.mp3（MisakaNet voice cues）
 ├─ docs/                   # DESIGN / HUMAN_PROTOCOL / RETRIEVAL / VERIFY / DSH_INTEGRATION
 ├─ dsh-plugin/             # 注册 mcv 工具 + moss 别名（Node 内置模块）
-├─ tests/                  # test_mcv.py、test_mcv_retrieval.py
+├─ tests/                  # test_mcv.py、test_mcv_retrieval.py、test_mcv_onboarding.py
 ├─ scripts/                # verify.sh、check_docs.py、check_isolation.py
 ├─ bin/mcv, bin/moss       # POSIX 启动器；Windows：mcv.cmd / moss.cmd
 └─ AGENTS.md
@@ -82,7 +85,7 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 | AT Field | `check-scope` 比对 `write_scope` 与显式路径或 `git status`；越界 `path_denied`（exit 2）+ scope 证据 + 人类日志 |
 | 检索 | internal BM25-like（CJK bigram + ASCII）；skills 索引摘要 → `full_ref` 全文；external 单源抓取落盘、标记 `untrusted`、带预算 / provenance |
 | HITL | 模型不能自批 `approve`；MCV 不执行高危动作，宿主 approval 负责；`handoff` 是结构化的人类裁决单，不是审批替代品 |
-| 彩蛋 | **首次 `mcv init` 正式展开完成**（实际创建了骨架文件）后，在交互 TTY 非 JSON / quiet / CI 时打印横幅 + 后台播放音频；重复 init / 普通命令静默；`MCV_EASTER_EGG=0` 全关；`mcv --version` |
+| 彩蛋 | 6 步展开清单见 [AGENTS.md](AGENTS.md)：`mcv celebrate <step>` 播放 `assets/voice/*.mp3` + 系统通知；首次 `mcv init` 自动横幅 + `mcv_deploy.wav` + 通知；`verify.sh` 成功自动 `lesson-found.mp3`；`MCV_EASTER_EGG=0` 全关 |
 
 ## 文档
 

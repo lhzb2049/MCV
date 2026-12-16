@@ -3,6 +3,101 @@
 > 本工作区是 **MCV（Misaka-CentralDogma-Vehicle）**：宿主优先、合同 + 确定性门禁 + 极简黑板 + 证据链 + 按需检索。
 > 入口导航：`moss/INDEX.md`；设计总览：`docs/DESIGN.md`。`moss` 仅是 `mcv` 的兼容别名。
 
+## 0. 新用户教程：从拉取仓库到 MCV 展开（任务清单）
+
+> 这是整个 MCV 展开环节的 6 步清单。每一步都有对应的**语音彩蛋**（`assets/mcv_deploy.wav` 或 `assets/voice/*.mp3`）与**文字彩蛋**（系统通知）。
+> 语音与通知只在交互 TTY、非 `--json` / `--quiet` / CI 时触发；`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制语音。
+> 手动点火器：`python -m mcv celebrate <step>`；失败分支 `--failed` 播放 `failure-warning.mp3`；`--detail "..."` 追加动态细节（如测试数量 / task_id）。`python -m mcv checklist` 可随时打印机器可读的清单。
+
+### 0.1 拉取仓库与入口确认（step=repo）
+
+```bash
+git clone https://github.com/lhzb2049/MOSS-Lite.git
+cd MOSS-Lite
+python -m mcv --version
+python -m mcv checklist
+python -m mcv celebrate repo        # connect-success.mp3 + 文字通知
+```
+
+成功判据：仓库关键目录 `mcv/`、`gates/`、`tests/`、`scripts/`、`assets/` 存在且可读；`mcv --version` 输出 `answer=42, towel=onboard`。
+完成此步的语音彩蛋是 `assets/voice/connect-success.mp3`，通知文案是「基地车已到位：mcv/、gates/、tests/、assets/ 齐全，准备检查本机环境。」。
+
+### 0.2 检查本机环境（step=env）
+
+需要的环境：
+
+| 工具 | 要求 | 用途 |
+| --- | --- | --- |
+| Python | 3.11+，`python --version` 可运行 | 整个 `mcv` CLI / 测试 / 彩蛋 |
+| Node.js | 20+，`node --version` 可运行 | dsh 插件与冒烟测试 |
+| Git | `git --version` 可运行 | clone、check-scope 的 git 输入 |
+| Bash | Linux/macOS 自带；Windows 用 Git for Windows 的 Git Bash | `bash scripts/verify.sh` |
+
+Windows 若 `python` 命令不存在：重新安装 Python 3.11+ 并勾选 “Add python.exe to PATH”；Node 同理；Git for Windows 同时提供 Git 与 Git Bash。
+
+```powershell
+python -m mcv doctor                 # 只读检查 repo / python / node / git / bash
+python -m mcv celebrate env          # doctor 全 ok 后：pair-success.mp3 + 文字通知
+```
+
+`mcv doctor` 的 `checks` 必须全为 `ok:true`；`detail` 会给出实际版本或缺失项。失败时按提示补齐环境后重跑。成功通知文案是「本机环境就绪：Python / Node / Git / Bash 检查通过。」。
+
+### 0.3 系统自检（step=verify）
+
+```bash
+bash scripts/verify.sh               # Windows 用 Git Bash（或 D:\Git\bin\bash.exe）
+# 仅单测：bash scripts/verify.sh fast
+```
+
+当前应看到：65 tests OK、插件冒烟 28 PASS、文档 9 文件 / 65、MCV 隔离自检通过、`✅ 全部通过`。
+交互终端里脚本全绿后会自动执行 `python -m mcv celebrate verify --silent`：`assets/voice/lesson-found.mp3` + 通知「系统自检通过：门禁、黑板、检索、插件冒烟全部正常。」；非 TTY / CI 静默。也可以手动执行 `python -m mcv celebrate verify`。
+
+### 0.4 正式展开一个新目录（step=unfold）
+
+```powershell
+$demo = Join-Path $env:TEMP ("mcv-demo-" + (Get-Random))
+python -m mcv --root $demo init --project demo
+```
+
+只有**首次** `init` 真正创建骨架（`created` 非空）时，交互终端才会打印三行 MCV 横幅、播放 `assets/mcv_deploy.wav` 并弹出「Geofront 展开完成：新目录骨架已创建，可以开始接任务。」通知。重复 `init` / `status` / `gate` / `--json` / `--quiet` / CI 都不重播。新目录会得到 `contracts/TEMPLATE.md`、`contracts/CR-TEMPLATE.md`、`handoff/TEMPLATE.json`、`toolbox/INDEX.md`、`moss/INDEX.md`、`blackboard/` 等骨架。
+
+### 0.5 第一条任务闭环（step=task）
+
+```powershell
+python -m mcv --json --root $demo new-task --task-id T-001 --goal "修好 parser 空输入" `
+  --write-scope "src/**" --gate-cmd 'python -c "print(1)"' --retry-limit 1
+python -m mcv --json --root $demo gate --task T-001
+python -m mcv --json --root $demo status --task T-001
+python -m mcv celebrate task --detail "T-001"    # pair-success.mp3 + 文字通知
+```
+
+成功判据：`gate` 返回 `passed:true` / `exit_code:0`，`status` 为 `gate_status:green` 且任务 `done`；随后可凭 `evidence` 用 `promote-fact` 追加事实（只接受绿证据）。这一步的彩蛋是 `assets/voice/pair-success.mp3`，通知「第一条门禁通过：合同、证据、黑板闭环成功。」。
+
+### 0.6 确认宿主 dsh 插件与子代理（step=subagent）
+
+1. 安装/重载仓库 `dsh-plugin/`（GUI Plugins → Add plugin，或 `plugin_manager install_bundle`）；**重载插件或新开会话**后工具表应出现 `mcv` 与 `moss` 兼容别名，旧 `moss_delegations` 等不再出现。
+2. 在当前宿主会话调用一次 `mcv(action="status")` 或 `python -m mcv status` 做冒烟；然后由宿主调用 `subagent`（或 `subagent_fork`）派一个只读小任务。若收到回执：
+
+   ```bash
+   python -m mcv celebrate subagent            # connect-success.mp3 + 通知
+   ```
+
+   成功通知文案是「Misaka Network 子代理派遣正常，已返回回执。」。若子代理派发失败，用 `python -m mcv celebrate subagent --failed`（`failure-warning.mp3`）并检查宿主额度 / 工具可用性。
+3. 没有 `subagent` 能力的宿主可跳过本步，但要如实写明未做 / 未验证。
+
+### 0.7 任务清单总表（step → 完成条件 → 彩蛋）
+
+| # | step | 完成判据 | 彩蛋触发 | 语音 | 文字通知（系统通知） |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | `repo` | 仓库可读、`python -m mcv --version` 可运行 | `python -m mcv celebrate repo` | `connect-success.mp3` | 基地车已到位：… |
+| 2 | `env` | `python -m mcv doctor` 全绿 | `python -m mcv celebrate env` | `pair-success.mp3` | 本机环境就绪：Python / Node / Git / Bash 检查通过。 |
+| 3 | `verify` | `bash scripts/verify.sh` 全绿（65 tests / 28 PASS / 9 文件） | 脚本末尾自动；或 `python -m mcv celebrate verify` | `lesson-found.mp3` | 系统自检通过：门禁、黑板、检索、插件冒烟全部正常。 |
+| 4 | `unfold` | 新目录首次 `init` 的 `created` 非空 | 自动（首次 `init`） | `assets/mcv_deploy.wav` | Geofront 展开完成：新目录骨架已创建，可以开始接任务。 |
+| 5 | `task` | `gate` 绿 + `evidence` 入 `FACTS` + `check-scope` 通过 | `python -m mcv celebrate task --detail T-001` | `pair-success.mp3` | 第一条门禁通过：合同、证据、黑板闭环成功。 |
+| 6 | `subagent` | 宿主 `subagent` 返回回执；插件工具已加载 | `python -m mcv celebrate subagent` | `connect-success.mp3` | Misaka Network 子代理派遣正常，已返回回执。 |
+
+任一步失败：`python -m mcv celebrate <step> --failed` → 播放 `failure-warning.mp3` 并显示失败通知（这些语音来自本地 MisakaNet 的 voice cues，已随仓库提交到 `assets/voice/`，来源与许可见 `assets/voice/README.md`）。`python -m mcv checklist` 返回与上表一致的 JSON 清单。
+
 ## 1. 硬性约束（违反即失败）
 
 1. **零第三方运行时依赖**：Python 只用标准库；dsh 插件只用 Node 内置模块。新增依赖须人类同意。

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import branding
+from . import branding, onboarding
 from .board import Blackboard, BoardError
 from .contracts import (
     ContractError,
@@ -146,6 +146,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--path", action="append", dest="paths", default=[], help="显式路径（可重复；省略则读 git status）")
     p.add_argument("--no-evidence", action="store_true", help="越界时不写 scope 证据（仅供测试/调试）")
     p.set_defaults(func=_cmd_scope)
+
+    p = sub.add_parser("checklist", help="列出 MCV 展开教程的 6 步任务清单与语音/通知彩蛋映射")
+    p.set_defaults(func=_cmd_checklist)
+
+    p = sub.add_parser("doctor", help="检查本机 Python / Node / Git / Bash 与仓库结构（只读）")
+    p.set_defaults(func=_cmd_doctor)
+
+    p = sub.add_parser("celebrate", help="为 MCV 展开清单的某一步播放语音彩蛋并发送文字通知")
+    p.add_argument("step", choices=[item["id"] for item in onboarding.CHECKLIST])
+    p.add_argument("--failed", action="store_true", help="失败分支：播放 failure-warning 并显示失败文字")
+    p.add_argument("--detail", default="", help="附加到通知末尾的动态细节（如测试数量 / task id）")
+    p.add_argument("--silent", action="store_true", help="不打印 JSON（供 verify.sh 等交互脚本调用）")
+    p.set_defaults(func=_cmd_celebrate)
 
     return parser
 
@@ -339,6 +352,29 @@ def _cmd_scope(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     return result, (0 if result.get("ok") else 2)
 
 
+def _cmd_checklist(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    return onboarding.checklist_payload(), 0
+
+
+def _cmd_doctor(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    result = onboarding.run_doctor()
+    return result, (0 if result.get("ok") else 1)
+
+
+def _cmd_celebrate(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
+    result = onboarding.emit_step(
+        args.step,
+        tty=tty,
+        quiet=args.quiet,
+        json_mode=args.json,
+        failed=args.failed,
+        detail=args.detail,
+        asset_root=Path(__file__).resolve().parents[1],
+    )
+    return result, 0
+
+
 def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
     if args.command is None:
         build_parser().print_help()
@@ -382,7 +418,12 @@ def main(argv: list[str] | None = None) -> int:
             branding.play_deploy_audio(
                 base_root, tty=tty, quiet=args.quiet, json_mode=args.json
             )
-        print(json.dumps(payload, ensure_ascii=False))
+            msg = onboarding.step_message("unfold", detail=str(root))
+            branding.send_notification(
+                msg["title"], msg["message"], tty=tty, quiet=args.quiet, json_mode=args.json
+            )
+        if not getattr(args, "silent", False):
+            print(json.dumps(payload, ensure_ascii=False))
     return code
 
 

@@ -31,6 +31,7 @@ MOSS-Lite/
 │  ├─ board.py             # STATE / FACTS / tasks / handoff
 │  ├─ warden.py            # AT Field：write_scope 边界检查
 │  ├─ lessons.py           # lessons.jsonl
+│  ├─ onboarding.py        # 6 步展开清单 / doctor / celebrate / OS 通知
 │  ├─ branding.py          # 横幅 / 音频彩蛋，TTY / JSON / CI 安全
 │  ├─ cli.py / __main__.py # `python -m mcv`
 │  └─ retrieval/           # internal / skills / external；evidence_store；sources.yaml
@@ -42,7 +43,7 @@ MOSS-Lite/
 ├─ toolbox/INDEX.md        # 稳定尺规索引（摘要 + full_ref 全文）
 ├─ moss/                   # 导航 INDEX.md + `python -m moss` 兼容别名
 ├─ lessons.jsonl           # 成功 SOP / 失败反例，一行一条
-├─ assets/                  # mcv_deploy.wav 彩蛋音频（约 83KB）+ README.md
+├─ assets/                  # mcv_deploy.wav + assets/voice/*.mp3（MisakaNet cues）+ README
 ├─ docs/                   # DESIGN / HUMAN_PROTOCOL / RETRIEVAL / VERIFY / DSH_INTEGRATION
 ├─ dsh-plugin/             # 注册 mcv 工具 + moss 别名（Node 内置模块）
 ├─ tests/                  # test_mcv.py、test_mcv_retrieval.py
@@ -167,6 +168,7 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 - 环境：`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制调度音频。
 - `[AT FIELD] path_escape rejected — write_scope violated`：越界人类 stderr；`[TERMINAL DOGMA] override refused — fail-closed`：`mcv/branding.py` 提供的日志 helper。
 - `mcv --version` / `moss --version`：`MCV 1.0.0 (MOSS-Lite compatible) — answer=42, towel=onboard`。
+- **6 步展开清单（完整教程在 `AGENTS.md` 第 0 节）**：`repo → env → verify → unfold → task → subagent`。每步成功对应语音 + 文字通知：`connect-success.mp3`（仓库 / 子代理）、`pair-success.mp3`（环境 / 第一任务）、`lesson-found.mp3`（系统自检）、`mcv_deploy.wav`（正式展开）；任何一步失败可用 `--failed` 触发 `failure-warning.mp3`。`python -m mcv checklist` 列出清单，`python -m mcv celebrate <step> [--failed] [--detail ...]` 手动点火；`mcv doctor` 只读检查 repo / Python / Node / Git / Bash；`verify.sh` 全绿后自动 `celebrate verify`，首次 `init` 自动 `celebrate unfold` 的横幅、音频与通知。语音素材与 Apache-2.0 许可见 `assets/voice/README.md`。文字彩蛋通过 Windows Toast（Linux `notify-send`）通知展示。
 
 ## 9. 落地状态与未落地
 
@@ -176,7 +178,7 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 | P2 极简黑板 | ✅ STATE / FACTS / tasks / handoff；单写者靠流程约定 + 原子替换（无跨进程锁） |
 | P3 经验与换班 | ✅ lessons 读写、检索、超限自动 Handoff；自动把检索结果注入宿主上下文未接管（由宿主 Agent 调用闭环） |
 | P4 稳定工具箱 | 🟡 INDEX 两级检索 + 全文回读已落地；毕业统计 / HITL 自动化未做 |
-| P5 可选加法 | 🟡 AT Field、检索薄层、展开完成彩蛋已落地；下列未做 |
+| P5 可选加法 | 🟡 AT Field、检索薄层、6 步展开清单（语音 + 通知彩蛋）已落地；下列未做 |
 
 **未落地（不宣称完成）**：ResourceGuard（准入 / 背压 / 硬熔断 / 临时目录 delta 门禁）、常驻 Eye、Secretary、CR 状态机自动化、MCP 动态工具连接、向量 / rerank、内置外部搜索引擎、cache 实现、技能毕业统计自动化、人类回填自动消费、长期成熟线指标实测。
 

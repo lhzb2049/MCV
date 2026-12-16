@@ -28,6 +28,7 @@ REQUIRED = [
     "mcv/gate.py",
     "mcv/board.py",
     "mcv/warden.py",
+    "mcv/onboarding.py",
     "mcv/retrieval/retrieve.py",
     "gates/run_gate.py",
     "contracts/TEMPLATE.md",
@@ -36,6 +37,12 @@ REQUIRED = [
     "toolbox/INDEX.md",
     "tests/test_mcv.py",
     "tests/test_mcv_retrieval.py",
+    "tests/test_mcv_onboarding.py",
+    "assets/mcv_deploy.wav",
+    "assets/voice/connect-success.mp3",
+    "assets/voice/pair-success.mp3",
+    "assets/voice/lesson-found.mp3",
+    "assets/voice/failure-warning.mp3",
     "dsh-plugin/index.js",
 ]
 

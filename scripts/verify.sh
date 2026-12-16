@@ -45,7 +45,9 @@ fi
 echo
 if [ "$fail" -eq 0 ]; then
   echo "✅ 全部通过"
+  python -m mcv celebrate verify --silent || true
 else
   echo "❌ 有失败项，见上方输出"
+  python -m mcv celebrate verify --failed --silent || true
 fi
 exit "$fail"
