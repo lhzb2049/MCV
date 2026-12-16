@@ -162,7 +162,8 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 
 ## 8. 彩蛋
 
-- 交互 TTY 且非 `--json` / `--quiet` / CI：`mcv` 命令打印三行启动横幅，并后台线程尝试播放 `assets/mcv_deploy.wav`（仓库已带，1.88s 单声道 22050Hz 16-bit）；缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞。
+- **首次正式展开完成后**：`mcv init` 实际创建了骨架文件（新项目首次展开）时，若交互 TTY 且非 `--json` / `--quiet` / CI，打印三行启动横幅，并后台线程播放 `assets/mcv_deploy.wav`（基础仓库已带，1.88s 单声道 22050Hz 16-bit）。重复 `init`、普通命令、`--json` / `--quiet` 均不打印横幅 / 不自动播放；`--root` 指向新文件夹时音频素材仍取自 MCV 基础仓库的 `assets/`。
+- 音频文件缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞主流程。
 - 环境：`MCV_EASTER_EGG=0` 全关；`MCV_DEPLOY_AUDIO=1` 强制调度音频。
 - `[AT FIELD] path_escape rejected — write_scope violated`：越界人类 stderr；`[TERMINAL DOGMA] override refused — fail-closed`：`mcv/branding.py` 提供的日志 helper。
 - `mcv --version` / `moss --version`：`MCV 1.0.0 (MOSS-Lite compatible) — answer=42, towel=onboard`。
@@ -175,7 +176,7 @@ python -m mcv gate --cmd "..." --task-id T-000 # 无合同直接运行（不写�
 | P2 极简黑板 | ✅ STATE / FACTS / tasks / handoff；单写者靠流程约定 + 原子替换（无跨进程锁） |
 | P3 经验与换班 | ✅ lessons 读写、检索、超限自动 Handoff；自动把检索结果注入宿主上下文未接管（由宿主 Agent 调用闭环） |
 | P4 稳定工具箱 | 🟡 INDEX 两级检索 + 全文回读已落地；毕业统计 / HITL 自动化未做 |
-| P5 可选加法 | 🟡 AT Field、检索薄层、彩蛋已落地；下列未做 |
+| P5 可选加法 | 🟡 AT Field、检索薄层、展开完成彩蛋已落地；下列未做 |
 
 **未落地（不宣称完成）**：ResourceGuard（准入 / 背压 / 硬熔断 / 临时目录 delta 门禁）、常驻 Eye、Secretary、CR 状态机自动化、MCP 动态工具连接、向量 / rerank、内置外部搜索引擎、cache 实现、技能毕业统计自动化、人类回填自动消费、长期成熟线指标实测。
 

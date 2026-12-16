@@ -87,7 +87,15 @@ class TestMcvRetrieval(unittest.TestCase):
             "- entry: python -m toolbox.parser_fix\n"
             "- support: pytest, guard-helper\n"
             "- check: pytest tests/parser -q\n"
-            "- avoid: 重写 parser 主流程\n",
+            "- avoid: 重写 parser 主流程\n\n"
+            "### 登记格式\n\n"
+            "每个工具占一个 `## <name>` 小节。\n\n"
+            "```text\n"
+            "## <name>\n"
+            "- summary: <一句话：做什么、何时用>\n"
+            "- full: <toolbox/<name>/SKILL.md>\n"
+            "- entry: <入口命令/函数>\n"
+            "```\n",
             encoding="utf-8",
         )
         (self.root / "toolbox" / "parser_fix" / "SKILL.md").write_text(
@@ -187,6 +195,8 @@ class TestMcvRetrieval(unittest.TestCase):
         self.assertIn("重写 parser 主流程", hit["avoid"])
         self.assertEqual(hit["provenance"]["source"], "toolbox")
         self.assertIn("guard clause", read_full(self.root, hit["full_ref"]))
+        template_hits = retrieve(self.root, "登记格式 SKILL", scope="skills")["hits"]
+        self.assertTrue(all(item.get("name") == "parser_fix" for item in template_hits))
 
     def test_legacy_skill_registry_is_gone_and_not_indexed(self):
         (self.root / "skills").mkdir()

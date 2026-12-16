@@ -357,10 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
     root = _root(args)
-    interactive = bool(args.command) and args.command != "version"
-    if interactive and not args.quiet:
-        branding.print_banner(tty=tty, quiet=args.quiet, json_mode=args.json)
-        branding.play_deploy_audio(root, tty=tty, quiet=args.quiet, json_mode=args.json)
+    base_root = Path(__file__).resolve().parents[1]
     try:
         payload, code = _dispatch(args)
     except (ContractError, BoardError, LessonError, CliError, ValueError, OSError) as exc:
@@ -372,6 +369,19 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(err, ensure_ascii=False))
         return 2
     if payload is not None:
+        # 彩蛋只在“正式展开完成”后触发：首次 init 实际创建了骨架文件。
+        # 普通命令 / 重复 init / 失败 init 都保持静默。
+        if (
+            args.command == "init"
+            and code == 0
+            and payload.get("ok") is True
+            and bool(payload.get("created"))
+        ):
+            branding.print_banner(tty=tty, quiet=args.quiet, json_mode=args.json)
+            # 音频素材属于 MCV 基础仓库（base vehicle），不是目标项目根。
+            branding.play_deploy_audio(
+                base_root, tty=tty, quiet=args.quiet, json_mode=args.json
+            )
         print(json.dumps(payload, ensure_ascii=False))
     return code
 

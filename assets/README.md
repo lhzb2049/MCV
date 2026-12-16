@@ -1,7 +1,7 @@
 # assets
 
 `mcv_deploy.wav` 为 MCV 彩蛋音频：单声道、22050 Hz、16-bit、约 1.88 秒、83,054 字节，已随仓库提交（体积很小；大于 100MB 的二进制 / 模型 / 音频仍不入库）。
-交互 TTY 且非 JSON / quiet / CI 时由 `mcv` 启动横幅后台播放；文件缺失时仅在 Windows 用 `winsound.Beep` 短序列兜底，非 TTY / JSON / CI 一律静默。
+**首次 `mcv init` 正式展开完成**（实际创建骨架文件）后，交互 TTY 且非 JSON / quiet / CI 时由 `mcv` 启动横幅后台播放；重复 init / 普通命令不重播。即使用 `--root` 指向新项目目录，音频仍取自 MCV 基础仓库的 `assets/mcv_deploy.wav`。文件缺失时仅在 Windows 用 `winsound.Beep` 短序列兜底，非 TTY / JSON / CI 一律静默。
 
 环境开关：
 

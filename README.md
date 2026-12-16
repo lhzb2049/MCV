@@ -82,7 +82,7 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 | AT Field | `check-scope` 比对 `write_scope` 与显式路径或 `git status`；越界 `path_denied`（exit 2）+ scope 证据 + 人类日志 |
 | 检索 | internal BM25-like（CJK bigram + ASCII）；skills 索引摘要 → `full_ref` 全文；external 单源抓取落盘、标记 `untrusted`、带预算 / provenance |
 | HITL | 模型不能自批 `approve`；MCV 不执行高危动作，宿主 approval 负责；`handoff` 是结构化的人类裁决单，不是审批替代品 |
-| 彩蛋 | 交互 TTY 非 JSON / quiet / CI 才有横幅 + 后台音频；`MCV_EASTER_EGG=0` 全关；`mcv --version` |
+| 彩蛋 | **首次 `mcv init` 正式展开完成**（实际创建了骨架文件）后，在交互 TTY 非 JSON / quiet / CI 时打印横幅 + 后台播放音频；重复 init / 普通命令静默；`MCV_EASTER_EGG=0` 全关；`mcv --version` |
 
 ## 文档
 

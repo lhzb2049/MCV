@@ -340,11 +340,18 @@ def _toolbox_skills(root: Path) -> list[dict[str, Any]]:
     index_sha = _sha(raw_text)
     parsed: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
+    in_fence = False
     for lineno, raw in enumerate(raw_text.splitlines(), 1):
-        heading = re.match(r"^##\s+(.+?)\s*$", raw.strip())
+        stripped = raw.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        heading = re.match(r"^##\s+(.+?)\s*$", stripped)
         if heading:
             name = heading.group(1).strip()
-            if name.lower() in {"index", "toolbox index", "模板", "template"}:
+            if name.lower() in {"index", "toolbox index", "模板", "template", "登记格式", "format"}:
                 current = None
                 continue
             current = {
@@ -363,6 +370,12 @@ def _toolbox_skills(root: Path) -> list[dict[str, Any]]:
         value = field_match.group(2).strip()
         if key in {"summary", "full", "entry", "support", "check", "avoid", "tags"}:
             current["fields"][key] = value
+    # 只有包含真实摘要 / 全文 / 入口字段的小节才算候选，纯说明标题不进入索引。
+    parsed = [
+        item
+        for item in parsed
+        if any(item["fields"].get(key, "").strip() for key in ("summary", "full", "entry"))
+    ]
     hits: list[dict[str, Any]] = []
     for item in parsed:
         name = item["name"]

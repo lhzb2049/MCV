@@ -760,6 +760,65 @@ class TestCliAndBranding(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("answer=42", out2.getvalue())
 
+    def test_init_celebrates_only_after_fresh_deploy_in_human_tty(self):
+        class FakeTTY(io.StringIO):
+            def isatty(self):
+                return True
+
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"CI", "GITHUB_ACTIONS", "TF_BUILD", "MCV_EASTER_EGG", "MCV_DEPLOY_AUDIO"}
+        }
+        fresh = Path(self.td.name) / "fresh" / "nested"
+        fresh_json = Path(self.td.name) / "fresh-json"
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch(
+            "mcv.cli.branding.play_deploy_audio", return_value=True
+        ) as audio:
+            first = FakeTTY()
+            with contextlib.redirect_stdout(first), contextlib.redirect_stderr(io.StringIO()):
+                code = cli_main(["--root", str(fresh), "init", "--project", "fresh"])
+            self.assertEqual(code, 0)
+            self.assertIn("[MCV] Misaka-CentralDogma-Vehicle", first.getvalue())
+            self.assertIn("[GEOFRONT] deploy complete", first.getvalue())
+            self.assertEqual(audio.call_count, 1)
+            self.assertTrue(audio.call_args.kwargs["tty"])
+            self.assertFalse(audio.call_args.kwargs["json_mode"])
+            self.assertEqual(Path(audio.call_args.args[0]), ROOT)
+            for rel in (
+                "contracts/TEMPLATE.md",
+                "contracts/CR-TEMPLATE.md",
+                "handoff/TEMPLATE.json",
+                "toolbox/INDEX.md",
+                "moss/INDEX.md",
+                "blackboard/STATE.md",
+            ):
+                self.assertTrue((fresh / rel).is_file(), rel)
+            self.assertNotIn("gates/run_gate.py", (fresh / "moss" / "INDEX.md").read_text(encoding="utf-8"))
+
+            again = FakeTTY()
+            with contextlib.redirect_stdout(again), contextlib.redirect_stderr(io.StringIO()):
+                code = cli_main(["--root", str(fresh), "init"])
+            self.assertEqual(code, 0)
+            self.assertNotIn("[GEOFRONT] deploy complete", again.getvalue())
+            self.assertEqual(audio.call_count, 1)
+
+            status = FakeTTY()
+            with contextlib.redirect_stdout(status), contextlib.redirect_stderr(io.StringIO()):
+                code = cli_main(["--root", str(fresh), "status"])
+            self.assertEqual(code, 0)
+            self.assertNotIn("[GEOFRONT] deploy complete", status.getvalue())
+            self.assertEqual(audio.call_count, 1)
+
+            json_init = FakeTTY()
+            with contextlib.redirect_stdout(json_init), contextlib.redirect_stderr(io.StringIO()):
+                code = cli_main(["--root", str(fresh_json), "--json", "init"])
+            self.assertEqual(code, 0)
+            self.assertNotIn("[MCV]", json_init.getvalue())
+            # CLI 仍把判定交给 branding；mock 记录到 json_mode=True，真实函数会因 human_mode 返回 False。
+            self.assertEqual(audio.call_count, 2)
+            self.assertTrue(audio.call_args.kwargs["json_mode"])
+
 
 class TestBranding(unittest.TestCase):
     def _env(self, **extra):

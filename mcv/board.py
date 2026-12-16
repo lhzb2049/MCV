@@ -56,6 +56,49 @@ STATE_KEYS = [
 STATE_BOOL_KEYS = {"blocked"}
 STATE_TITLE = "# Blackboard State"
 HANDOFF_REASONS = {"retry_exceeded", "ambiguous", "high_risk"}
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_SEED_COPY = (
+    "contracts/TEMPLATE.md",
+    "contracts/CR-TEMPLATE.md",
+    "handoff/TEMPLATE.json",
+    "toolbox/INDEX.md",
+)
+_SEED_FALLBACKS = {
+    "contracts/TEMPLATE.md": (
+        "# Task Contract\n\n- task_id: T-XXX\n- goal: <一句话目标>\n- deliverable: <产物路径/摘要要求>\n"
+        "- write_scope: <可改路径 glob，逗号分隔>\n- read_scope: <可选只读依赖>\n"
+        "- gate_cmd: <确定性命令；退出码 0 才算通过>\n- gate_timeout_sec: 300\n- retry_limit: 3\n"
+        "- trigger_explicit: <若涉及 GUI/CUA/联网搜索，必须显式声明触发>\n"
+        "- constraints: <禁改路径/禁操作/正式书面约束>\n- risk_notes: <不可逆/高危操作；交宿主原生审批>\n"
+        "- context_refs: <可选 INDEX/lessons 关键词>\n- retrieval:\n  - allow_external: false\n"
+        "  - allowed_sources: docs, web\n  - require_citations: true\n  - max_retrieval_rounds: 3\n\n"
+        "## 完成回执要求\n只返回最小 JSON：\n"
+        '{"status":"done|failed|need_human","artifact":"...","gate_exit":0,"evidence":"...","note":""}\n'
+    ),
+    "contracts/CR-TEMPLATE.md": (
+        "# Change Request\n\n- cr_id: CR-XXX\n- task_id: T-XXX\n- requested_by: owner\n"
+        "- change: <Goal / DoD / Scope 的变更>\n- reason: <为什么现在变>\n"
+        "- scope_impact: <受影响的合同/门禁/分支>\n- cost: <作废的门禁、Token、时间估算>\n"
+        "- decision: pending\n- decided_by:\n- decided_at:\n"
+    ),
+    "handoff/TEMPLATE.json": (
+        '{\n  "task_id": "T-XXX",\n  "reason": "retry_exceeded | ambiguous | high_risk",\n'
+        '  "evidence": ["evidence/T-XXX-YYYYMMDD-HHMMSS.json"],\n'
+        '  "ask": "一句话说明需要人类决定什么",\n  "current_state": "已完成到哪、卡在哪",\n'
+        '  "options": ["可选方案 A", "可选方案 B"]\n}\n'
+    ),
+    "toolbox/INDEX.md": (
+        "# Toolbox Index（只收稳定尺规，不收草稿）\n\n"
+        "（空。候选级工具须经门禁通过率、复用次数、跨项目达标 + 人工 HITL 才可毕业。）\n\n"
+        "### 登记格式\n\n"
+        "每个工具占一个 `## <name>` 小节，只放名称 + 一句话摘要 + 适用场景；\n"
+        "入围候选后必须能用 `full_ref` 回读完整说明，不得只凭一句话调用。\n\n"
+        "```text\n## <name>\n- summary: <一句话：做什么、何时用>\n"
+        "- full: <toolbox/<name>/SKILL.md>\n- entry: <入口命令/函数>\n"
+        "- support: <依赖/辅助工具，逗号分隔>\n- check: <建议门禁/断言，逗号分隔>\n"
+        "- avoid: <常见失败模式，逗号分隔>\n```\n"
+    ),
+}
 
 
 def now_iso() -> str:
@@ -115,7 +158,7 @@ class Blackboard:
             folder.mkdir(parents=True, exist_ok=True)
 
     def init(self, project: str | None = None, goal: str = "") -> dict[str, Any]:
-        """幂等初始化项目骨架；绝不覆盖已有 STATE/FACTS。"""
+        """幂等初始化项目骨架；不覆盖已有文件。新项目自动生成模板与导航。"""
 
         created: list[str] = []
         for folder in (
@@ -142,6 +185,22 @@ class Blackboard:
         if not lessons.exists():
             lessons.write_text("", encoding="utf-8")
             created.append("lessons.jsonl")
+
+        # 复制基础模板（契约 / CR / handoff 格式 / toolbox 说明）。若包被单独分发导致
+        # 仓库模板不可用，则使用内置最小后备文本。
+        for rel in _SEED_COPY:
+            target = self.root / rel
+            if target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = _REPO_ROOT / rel
+            if source.is_file():
+                text = source.read_text(encoding="utf-8")
+            else:
+                text = _SEED_FALLBACKS.get(rel, "")
+            target.write_text(text, encoding="utf-8")
+            created.append(rel)
+
         toolbox_index = self.root / "toolbox" / "INDEX.md"
         if not toolbox_index.exists():
             toolbox_index.write_text(
@@ -152,12 +211,17 @@ class Blackboard:
         if not moss_index.exists():
             moss_index.write_text(
                 "# MCV Index\n\n"
-                "- contracts/: 每个任务的目标与门禁\n"
-                "- gates/run_gate.py: 唯一门禁执行器\n"
-                "- blackboard/: 极简信息素（STATE / FACTS / tasks）\n"
-                "- handoff/: 仅超限/歧义/高危时的人工交接包\n"
-                "- lessons.jsonl: 成功/失败一句话经验\n"
-                "- toolbox/INDEX.md: 稳定工具索引\n",
+                "> 初始只读导航，不注入全量。`moss` 只是 `mcv` 的兼容别名。\n\n"
+                "- `contracts/`: 每个任务的目标 / write_scope / gate_cmd；模板 `contracts/TEMPLATE.md`\n"
+                "- `contracts/CR-TEMPLATE.md`: 变更请求（CR）模板\n"
+                "- `blackboard/`: `STATE.md` / `FACTS.jsonl` / `tasks/T-XXX.json`\n"
+                "- `handoff/`: 超限 / 歧义 / 高危时的人工交接包（`TEMPLATE.json`）\n"
+                "- `lessons.jsonl`: 成功 SOP / 失败反例（一行一条）\n"
+                "- `toolbox/INDEX.md`: 稳定尺规索引（摘要 + `full_ref` 全文）\n\n"
+                "## 下一步（从 MCV 基础仓库运行命令，`--root` 指向本目录）\n\n"
+                "1. `python -m mcv --json --root <本目录> new-task ...` 创建合同与任务黑板\n"
+                "2. 工蜂在 write_scope 内工作，然后 `python -m mcv --json --root <本目录> gate --task T-XXX`\n"
+                "3. 绿门禁后 `promote-fact`；交付前 `check-scope`；按需 `retrieve` / `handoff`\n",
                 encoding="utf-8",
             )
             created.append("moss/INDEX.md")
@@ -172,7 +236,7 @@ class Blackboard:
             "gate_status": "none",
             "blocked": False,
             "last_evidence": "",
-            "next_hint": "",
+            "next_hint": "读 moss/INDEX.md；用 python -m mcv new-task 创建 TaskContract 后开工",
             "updated_by": "mcv",
             "updated_at": now_iso(),
         }

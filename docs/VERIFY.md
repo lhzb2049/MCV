@@ -13,13 +13,13 @@ bash scripts/verify.sh fast     # 仅 Python 单元测试
 
 ```text
 == 1/4 Python 单元测试 ==
-Ran 57 tests in 5.0s
+Ran 58 tests in 5.2s
 OK
 == 2/4 dsh 插件冒烟（Node） ==
 ...
 all plugin smoke checks passed
 == 3/4 文档漂移检查 ==
-文档检查通过（9 个文件，测试数量 57）
+文档检查通过（9 个文件，测试数量 58）
 == 4/4 MCV 运行态隔离自检 ==
 MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 
@@ -29,7 +29,7 @@ MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 插件冒烟共 **28 PASS**（`node dsh-plugin/test/tool_smoke.mjs`）。
 
 `verify.sh` 只跑仓库内可离线验证的门禁，不写仓库运行态：
-1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py`，57 tests；
+1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py`，58 tests；
 2. dsh 插件冒烟：只注册 `mcv` + `moss` 别名，覆盖所有 action 的端到端调用；
 3. `python scripts/check_docs.py`：链接 / 代码路径 / 必需文件 / 测试数量一致；
 4. `python scripts/check_isolation.py`：全量测试前后 `evidence/`、`blackboard/`、`handoff/T-*.json`、`lessons.jsonl`、检索运行态哈希不变与无新增。
@@ -58,8 +58,9 @@ python -m mcv --json --root $tmp check-scope --task T-001 --path "config/x.json"
 - 只有 `passed=true && exit_code=0` 且 `task_id` 相同的 `evidence/*.json` 才能 `promote-fact`；
 - 连续失败超过 `retry_limit` 自动生成 `handoff/T-XXX.json`，任务 / STATE `blocked=true`；
 - `check-scope` 越界写 `evidence/T-XXX-*-scope.json`，`--json` 时不打印彩蛋日志；
+- 在真实交互终端里，**首次 `mcv init` 成功创建骨架后**才打印 MCV 横幅并后台播放音频；第二次 `init`、普通命令、`--json` / `--quiet` / CI 不打印横幅，`MCV_EASTER_EGG=0` 全关；
 - 检索返回 `hits` + `provenance` + `full_ref`（`allow_full_ref=false` 或外部策略拒绝时为 `/null` 或空）；
-- 彩蛋只在交互 TTY 且非 `--json` / `--quiet` / CI 时出现；`MCV_EASTER_EGG=0` 全关。
+- 版本彩蛋 `mcv --version` 任何终端都能看到。
 
 ## 3. 测试覆盖了什么
 
@@ -67,11 +68,11 @@ python -m mcv --json --root $tmp check-scope --task T-001 --path "config/x.json"
 | --- | --- |
 | `TestTaskContract` | 字段往返、模板可解析、缺必填拒绝、外部检索需 `trigger_explicit`、非法 id / 超时 / 重试 / 轮数、单行 retrieval、task id 自增、路径穿越 |
 | `TestGateRunner` | 绿 / 红 / 超时 124 / 证据字段与唯一性 / 非法参数；`gates/run_gate.py` JSON 契约与退出码 |
-| `TestBlackboard` | init 幂等保留状态；任务 / 黑板写入；绿门禁更新 STATE；FACTS 只认绿证据，拒绝伪造 / 越界 / 任务不符 / 空事实；重试超限自动 Handoff；手动 Handoff 校验；任务列表 |
+| `TestBlackboard` | init 幂等保留状态并生成契约 / CR / handoff 模板；任务 / 黑板写入；绿门禁更新 STATE；FACTS 只认绿证据，拒绝伪造 / 越界 / 任务不符 / 空事实；重试超限自动 Handoff；手动 Handoff 校验；任务列表 |
 | `TestWarden` | `write_scope` glob；系统路径豁免；绝对 / `../` 越界；scope 证据；CLI exit 2 与日志开关；git status 输入与重复运行 |
-| `TestCliAndBranding` | `mcv` CLI 全闭环；红门禁 + retry 0 自动 Handoff；参数错误；TaskContract 外部检索权威；版本 / 别名；横幅 / 音频 / 日志只在符合条件时生效 |
+| `TestCliAndBranding` | `mcv` CLI 全闭环；红门禁 + retry 0 自动 Handoff；参数错误；TaskContract 外部检索权威；版本 / 别名；横幅 / 音频只在首次成功展开且交互条件满足时生效、重复 init / 普通命令静默；日志开关 |
 | `TestLessons` | lessons 追加 / 读取、校验、缺尾部换行修复 |
-| `TestMcvRetrieval` | 中文 internal 排序与 provenance；空 / 非法输入回退；top_k 与预算截断；`allow_full_ref`；行锚点回读 / 路径安全；skills 两级与角色标签；旧 registry 不再索引；TaskContract 外部策略权威；本地 / HTTP(fetcher) 外部证据落盘、HTML 清理、untrusted；抓取失败回退；`scope=all`；长文 chunk 回读 |
+| `TestMcvRetrieval` | 中文 internal 排序与 provenance；空 / 非法输入回退；top_k 与预算截断；`allow_full_ref`；行锚点回读 / 路径安全；skills 两级与角色标签、代码块模板不产生幽灵技能；旧 registry 不再索引；TaskContract 外部策略权威；本地 / HTTP(fetcher) 外部证据落盘、HTML 清理、untrusted；抓取失败回退；`scope=all`；长文 chunk 回读 |
 
 插件冒烟覆盖：只注册 `mcv` + `moss`；schema / render；`status/new_task/retrieve/full_ref/gate/promote_fact/check_scope/handoff` 端到端；外部检索被合同拒绝；AT Field 越界；旧 `moss` 参数返回 `legacy_api_removed`。
 
