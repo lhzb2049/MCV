@@ -91,10 +91,20 @@ def cue_path(asset_root: str | Path, cue: str) -> Path:
     return root / "assets" / "voice" / f"{cue}.mp3"
 
 
-def _spawn_detached(argv: list[str], cwd: str | None = None) -> None:
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
-    )
+def _spawn_detached(
+    argv: list[str], cwd: str | None = None, *, no_window: bool = False
+) -> None:
+    if no_window:
+        # Windows PowerShell exits immediately under DETACHED_PROCESS (no console),
+        # silently dropping MP3 cues and Toast notifications. CREATE_NO_WINDOW keeps
+        # the headless child alive; CREATE_NEW_PROCESS_GROUP isolates console events.
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    else:
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
     subprocess.Popen(
         argv,
         stdin=subprocess.DEVNULL,
@@ -118,6 +128,7 @@ def _run_powershell_detached(script: str, cwd: str | None = None) -> bool:
             encoded,
         ],
         cwd=cwd,
+        no_window=True,
     )
     return True
 

@@ -55,7 +55,7 @@ python -m mcv celebrate subagent --failed   # failure-warning.mp3
 | `task` | `assets/voice/pair-success.mp3` | 第一条门禁通过… | 手动 `celebrate task --detail T-001` |
 | `subagent` | `assets/voice/connect-success.mp3` | Misaka Network 子代理派遣正常… | 手动 `celebrate subagent` |
 
-任一步失败：`python -m mcv celebrate <step> --failed` → `assets/voice/failure-warning.mp3`。`celebrate --silent` 只抑制 JSON 输出，不关闭彩蛋；`verify.sh` 用它避免污染日志。通知走 Windows Toast（Linux 用 `notify-send`），语音用 detached 子进程（MP3 由 WPF MediaPlayer，WAV 由 winsound）。
+任一步失败：`python -m mcv celebrate <step> --failed` → `assets/voice/failure-warning.mp3`。`celebrate --silent` 只抑制 JSON 输出，不关闭彩蛋；`verify.sh` 用它避免污染日志。通知走 Windows Toast（Linux 用 `notify-send`），语音用后台子进程（MP3 由 WPF MediaPlayer，WAV 由 winsound）。Windows 上 PowerShell 子进程必须用 `CREATE_NO_WINDOW` 启动；若用 `DETACHED_PROCESS`，Windows PowerShell 会因没有控制台立即退出，`audio_scheduled` / `notification_scheduled` 仍返回 `true` 但实际既无声音也无通知。
 
 agent / 工具终端（非 TTY）验证：
 

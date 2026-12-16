@@ -126,7 +126,8 @@ class TestChecklist(unittest.TestCase):
             self.assertIn("connect-success.mp3", base64.b64decode(
                 script.split("FromBase64String('", 1)[1].split("')", 1)[0]
             ).decode("utf-8"))
-            self.assertTrue(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "DETACHED_PROCESS"))
+            self.assertTrue(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "CREATE_NO_WINDOW"))
+            self.assertFalse(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "DETACHED_PROCESS"))
         with _clean_env(), mock.patch("mcv.branding.subprocess.Popen") as popen:
             self.assertFalse(branding.play_cue(ROOT, "connect-success", tty=False))
             self.assertEqual(popen.call_count, 0)
@@ -140,8 +141,11 @@ class TestChecklist(unittest.TestCase):
             self.assertTrue(branding.send_notification("MCV 标题", "通知正文", tty=True))
             self.assertEqual(popen.call_count, 1)
             argv = popen.call_args.args[0]
+            kwargs = popen.call_args.kwargs
             self.assertEqual(argv[0], "powershell.exe")
             self.assertNotIn("-WindowStyle", argv)
+            self.assertTrue(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "CREATE_NO_WINDOW"))
+            self.assertFalse(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "DETACHED_PROCESS"))
             script = base64.b64decode(argv[-1]).decode("utf-16-le")
             self.assertIn("CreateToastNotifier", script)
             inner = script.split("FromBase64String('", 1)[1].split("')", 1)[0]
