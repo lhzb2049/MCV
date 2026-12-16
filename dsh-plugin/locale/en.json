@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "MOSS-Lite multi-agent engine",
-    "description": "Run the local MOSS-Lite master–worker engine from dsh: task planning, on-demand skill loading, HITL approvals, SQLite experience memory and a token budget circuit breaker.",
+    "title": "MCV (contracts · gates · blackboard · retrieval)",
+    "description": "mcv tool: TaskContract, deterministic gates, minimal blackboard, evidence facts, handoff packs and layered retrieval; moss is a compatibility alias for the same implementation.",
     "detail": "README.md"
   }
 }

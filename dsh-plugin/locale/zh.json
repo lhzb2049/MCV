@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "MOSS-Lite 多智能体引擎",
-    "description": "在 dsh 中运行本地 MOSS-Lite 主从引擎：任务拆解、技能按需加载、HITL 人工审批、SQLite 经验记忆与 token 预算熔断。",
+    "title": "MCV（合同 · 门禁 · 黑板 · 检索）",
+    "description": "mcv 工具：TaskContract、确定性门禁、极简黑板、证据事实、Handoff、分层检索；moss 为同一实现的兼容别名。",
     "detail": "README.md"
   }
 }

@@ -1,0 +1,8 @@
+{
+  "task_id": "T-XXX",
+  "reason": "retry_exceeded | ambiguous | high_risk",
+  "evidence": ["evidence/T-XXX-YYYYMMDD-HHMMSS.json"],
+  "ask": "一句话说明需要人类决定什么",
+  "current_state": "已完成到哪、卡在哪",
+  "options": ["可选方案 A", "可选方案 B"]
+}

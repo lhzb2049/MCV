@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""隔离自检：跑**全量**测试，确认真实 `memory/` 的内容哈希不变。
-
-背景：verify 曾在「不新增文件」层面看起来干净，但 `memory/` 里的
-experience.sqlite3 / knowledge_hits.jsonl / meta_inspection.json 等会被真实改写
-（测试没传 settings_path，走了默认仓库路径）。早先只盯 8 个「历史会写」的用例类，
-结果 `TestHumanTaskDispatch` / `TestTokenBench` / `TestDelegateGrillCompose`
-仍会写真实 memory（体检 2026-12-14 发现）。现在直接跑 `unittest discover`，
-任何测试写真实 memory 都会让本项失败。
-"""
+"""MCV 运行态隔离自检：跑全量测试前后，仓库内运行态文件哈希不变。"""
 
 from __future__ import annotations
 
@@ -17,14 +9,24 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNTIME_GLOBS = [
+    "evidence/**/*",
+    "blackboard/tasks/**/*",
+    "handoff/T-*.json",
+    "mcv/retrieval/evidence_store/**/*",
+    "mcv/retrieval/cache/**/*",
+    "blackboard/STATE.md",
+    "blackboard/FACTS.jsonl",
+    "lessons.jsonl",
+]
+
 
 def snapshot() -> dict[str, tuple[int, str]]:
-    memory = ROOT / "memory"
     result: dict[str, tuple[int, str]] = {}
-    if not memory.is_dir():
-        return result
-    for path in memory.rglob("*"):
-        if path.is_file():
+    for pattern in RUNTIME_GLOBS:
+        for path in ROOT.glob(pattern):
+            if not path.is_file():
+                continue
             result[path.relative_to(ROOT).as_posix()] = (
                 path.stat().st_size,
                 hashlib.md5(path.read_bytes()).hexdigest(),
@@ -58,11 +60,11 @@ def main() -> int:
         return 1
 
     after = snapshot()
-    changed = sorted(k for k in before if k in after and before[k] != after[k])
+    changed = sorted(key for key in before if key in after and before[key] != after[key])
     added = sorted(set(after) - set(before))
     removed = sorted(set(before) - set(after))
     if changed or added or removed:
-        print("隔离失败：测试改写了真实 memory/")
+        print("隔离失败：测试改写了仓库 MCV 运行态文件")
         for key in changed[:20]:
             print(f" - 改写 {key}")
         for key in added[:20]:
@@ -71,7 +73,7 @@ def main() -> int:
             print(f" - 删除 {key}")
         return 1
 
-    print("隔离自检通过（全量测试，memory/ 内容哈希未变）")
+    print("MCV 隔离自检通过（全量测试，运行态文件哈希未变）")
     return 0
 
 

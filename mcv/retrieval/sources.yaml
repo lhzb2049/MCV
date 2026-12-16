@@ -1,0 +1,40 @@
+# MCV retrieval 数据源与优先级（声明式；retrieve.py 零依赖、不解析本文件）
+# 外部检索必须在 TaskContract.retrieval.allow_external=true 且 trigger_explicit 非空时启用。
+version: 1
+sources:
+  - name: internal
+    kind: local
+    priority: 1
+    timeout_sec: 2
+    requires_explicit_trigger: false
+    notes: lessons / FACTS / contracts / tasks / toolbox INDEX（grep 级 + BM25-like）
+  - name: skills
+    kind: local
+    priority: 2
+    timeout_sec: 2
+    requires_explicit_trigger: false
+    notes: toolbox/INDEX.md 摘要 -> 入围后 read_full 全文；只收稳定尺规
+  - name: docs
+    kind: local
+    priority: 3
+    timeout_sec: 5
+    requires_explicit_trigger: true
+    notes: 仓库内文档或外部本地文档，落盘 evidence_store 并标 untrusted
+  - name: web
+    kind: http
+    priority: 4
+    timeout_sec: 10
+    requires_explicit_trigger: true
+    notes: 单源 URL；stdlib urllib；抓取->抽取正文->落盘证据->摘要 + 指针
+  - name: github
+    kind: http
+    priority: 4
+    timeout_sec: 10
+    requires_explicit_trigger: true
+    notes: github.com / raw.githubusercontent.com 的 URL，分类为 github + web
+  - name: "mcp:<server>"
+    kind: mcp
+    priority: 5
+    timeout_sec: 10
+    requires_explicit_trigger: true
+    notes: 预留外部源；当前检索薄层不直接连接 MCP，交宿主工具目录按需加载

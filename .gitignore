@@ -5,40 +5,23 @@ __pycache__/
 .venv/
 venv/
 
-# 运行期产物（memory/ 目录只保留目录结构与说明）
-memory/*.jsonl
-memory/*.sqlite3
-memory/*.sqlite3-journal
-memory/*.sqlite3-wal
-memory/*.sqlite3-shm
-memory/meta_state.json
-memory/meta_inspection.json
-memory/learning/
-memory/disk_audit/
-memory/ecosystem_cache.json
-memory/knowledge_hits.jsonl
-memory/context_results/
-memory/grill/
-memory/delegation/
-memory/handoff.md
-memory/health_report.md
-memory/transcripts/
-memory/sandbox/*
-!memory/sandbox/.gitkeep
-
 # 本地密钥 / 编辑器
 .env
 .idea/
 .vscode/
+.DS_Store
 
 # 临时工作目录
-.tmp-dsh-docs/
 .tmp-tests/
 
-# 跨 agent 协作文档（WorkBuddy / lead），不入库
-.collab/
-
-# 运行期探针产物
-memory/acceptance_probe.json
-memory/goldbach_stress.json
-memory/eye/
+# MCV 运行态（证据/任务/交接/检索证据不入库；空种子保留）
+/evidence/*
+!/evidence/.gitkeep
+/blackboard/tasks/*
+!/blackboard/tasks/.gitkeep
+/handoff/T-*.json
+/mcv/retrieval/evidence_store/*
+!/mcv/retrieval/evidence_store/.gitkeep
+/mcv/retrieval/cache/*
+!/mcv/retrieval/cache/.gitkeep
+/assets/*.wav
