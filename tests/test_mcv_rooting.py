@@ -89,7 +89,17 @@ class TestRooting(unittest.TestCase):
         text = (self.tmp / rooting.LAUNCHER_CMD_NAME).read_text(encoding="utf-8")
         self.assertIn(str(ROOT), text)
         self.assertIn("--root", text)
-        self.assertIn(str(self.tmp), text)
+        self.assertIn(str(self.tmp.resolve()), text)
+
+    def test_launchers_use_canonical_data_root(self):
+        # 非规范路径（含 .. / 别名）也必须写进解析后的绝对路径，避免
+        # Windows 8.3 短路径与长路径字符串比较失配。
+        alias = self.tmp / "alias" / ".."
+        created = rooting.write_launchers(alias, code_root_path=ROOT)
+        self.assertIn(rooting.LAUNCHER_CMD_NAME, created)
+        text = (self.tmp / rooting.LAUNCHER_CMD_NAME).read_text(encoding="utf-8")
+        self.assertIn(str(self.tmp.resolve()), text)
+        self.assertNotIn(str(alias), text)
 
 
 class TestLocking(unittest.TestCase):
@@ -159,6 +169,16 @@ class TestScratchIsolation(unittest.TestCase):
         self.assertFalse(
             temp_root.is_relative_to(ROOT),
             "测试暂存根落在仓库内：{0}".format(temp_root),
+        )
+
+    def test_temp_root_is_canonical(self):
+        # Windows 8.3 短路径（C:\Users\RUNNER~1\...）会让 Path.resolve() 结果
+        # 与 tempfile.gettempdir() 字符串不同；暂存根必须是规范长路径。
+        temp_root = Path(tempfile.gettempdir())
+        self.assertEqual(
+            str(temp_root),
+            str(temp_root.resolve()),
+            "测试暂存根不是规范路径：{0}".format(temp_root),
         )
 
     def test_temp_root_has_no_git_ancestor(self):

@@ -291,6 +291,14 @@ git 工作树把测试自己写的文件算成变更（git 不可用报错用例
 顺带补的可观测性：`scripts/verify.py` 末行输出机器可读结论 `MCV-VERIFY result=... stages=...`，
 CI 把它写进**步骤名**——job logs 需要 admin 权限，没有它时也能从公开 API 读到红在哪一阶段、哪些用例。
 
+**续修（同一轮第三次 CI 红）**：`tests/scratch.py` 修完暂存根位置后，CI 上仍红一条
+`TestRooting.test_launcher_pins_code_root_and_data_root`，本机却不复现。日志显示 CI 的 `%TEMP%` 是
+`C://Users//RUNNER~1//AppData//Local//Temp`（8.3 短路径），`Path.resolve()`（以及产品代码 `write_launchers`）
+把它展开为 `C://Users//runneradmin//...`，而断言拿未解析的 `str(self.tmp)` 做子串比较。这是**测试路径未规范化**，
+不是产品逻辑错。修法：`tests/scratch.py` 的候选暂存根统一 `.resolve()` 成规范长路径；断言改用
+`self.tmp.resolve()`；新增 `test_launchers_use_canonical_data_root`（非规范根含 `alias/..` 也写成解析后路径）与
+`test_temp_root_is_canonical`（短路径/别名会让 `str(tempdir) != resolve()`）。本机用目录 junction 模拟别名复现，修复后全绿。
+
 **仍然未修**：`mcv/warden.py` 的 `git_changed_paths` 返回的是**相对 git 仓库根**的路径，
 而 `check_scope` 按**数据根**解释它；数据根落在 git 仓库内但不是仓库根时（如仓库子目录工作区）会误判 `path_denied`。
 已入档为教训，本轮未改。

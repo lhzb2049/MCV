@@ -60,9 +60,16 @@ def pick_scratch_base() -> Path:
                 continue
             if has_git_ancestor(base):
                 continue
+            # 规范化为绝对长路径：Windows CI 的 %TEMP% 常是 8.3 短路径
+            # （C:\Users\RUNNER~1\...），而产品代码（如 write_launchers）会
+            # Path.resolve() 展开成 C:\Users\runneradmin\...，不规范化会让
+            # 测试里的 str(tmp) 与产品写出的路径字符串假失配。
+            resolved = base.resolve()
         except OSError:
             continue
-        return base
+        if not resolved.is_dir():
+            continue
+        return resolved
     raise RuntimeError(
         "找不到可用的测试暂存根：候选目录都不在仓库外或都在 git 工作树内"
         "（{0}）".format(", ".join(str(b) for b in candidate_bases()))
