@@ -59,6 +59,7 @@ python scripts/verify.py          # 或 bash scripts/verify.sh（兼容入口）
 ```
 
 脚本依次执行：Python 单元测试、dsh 插件冒烟、文档漂移检查、MCV 运行态隔离自检。每阶段单独捕获输出再分组打印（不会跨阶段错序），必须全绿。
+- 新增测试文件时在文件头 `import scratch`：测试暂存根固定在仓库外（系统临时目录不可写时 `tempfile` 会回退到 cwd，暂存区落进仓库会污染根解析与 git 作用域用例）。
 - 新行为带测试（正向 + 负样本）；同步 `README.md`、`docs/ONBOARDING.md`、`docs/VERIFY.md`、`docs/DSH_INTEGRATION.md`，设计变化同步 `docs/DESIGN.md` / `docs/RETRIEVAL.md`。
 - 回复里写：改了什么 / 真实测量结果 / 未做未验证。
 - 手工冒烟：`mcv new-task ...` → `mcv gate --task T-XXX` → `mcv promote-fact ...` → `mcv retrieve ...`；PowerShell 用 `python -m mcv --json --root <dir>`。

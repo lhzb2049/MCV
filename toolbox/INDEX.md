@@ -18,3 +18,9 @@
 ```
 
 检索：`mcv retrieve "<需求>" --scope skills`；回读：`mcv retrieve --full <ref>`。
+
+## verify-green
+- summary: 改完先跑唯一硬门禁：python scripts/verify.py，全绿才算完
+- entry: python scripts/verify.py
+- check: 单元测试 + 插件冒烟 + 文档漂移 + 运行态隔离 四段全绿
+- avoid: 别用改断言/删断言凑绿；门禁红了先看证据再改代码

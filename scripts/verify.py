@@ -34,6 +34,43 @@ def _utf8_stdio() -> None:
             pass
 
 
+def _failed_test_ids(text: str) -> list[str]:
+    """从 unittest 输出里取出失败 / 错误的用例 id（供机器可读结论使用）。"""
+
+    ids: list[str] = []
+    for match in re.finditer(r"^(?:FAIL|ERROR):\s+\S+\s+\(([^)]+)\)", text, re.M):
+        test_id = match.group(1).strip()
+        if test_id and test_id not in ids:
+            ids.append(test_id)
+    return ids
+
+
+def _print_summary(
+    passed: bool,
+    tests: int,
+    stages: list[dict[str, object]],
+    failed_tests: list[str],
+) -> None:
+    """打印一行机器可读的门禁结论：``MCV-VERIFY result=... tests=... stages=...``。
+
+    CI 把它写进步骤名，这样在没有仓库日志权限时也能从公开 API 直接读到结论。
+    """
+
+    stage_text = ",".join(
+        "{0}:{1}".format(item["stage"], "ok" if item["exit_code"] == 0 else "failed")
+        for item in stages
+    )
+    parts = [
+        "MCV-VERIFY",
+        "result={0}".format("ok" if passed else "failed"),
+        "tests={0}".format(tests),
+        "stages={0}".format(stage_text),
+    ]
+    if failed_tests:
+        parts.append("failed_ids={0}".format(",".join(failed_tests)))
+    print(" ".join(parts), flush=True)
+
+
 def _stage(label: str, cmd: list[str]) -> tuple[int, str]:
     """跑一个阶段并按阶段分组输出；返回（退出码，合并后的输出）。"""
 
@@ -115,9 +152,11 @@ def main() -> int:
     match = re.search(r"Ran (\d+) tests?", text)
     if match:
         tests = int(match.group(1))
+    failed_tests = _failed_test_ids(text)
 
     if mode == "fast":
         _write_result(fail == 0, tests, stages)
+        _print_summary(fail == 0, tests, stages, failed_tests)
         return fail
 
     node = shutil.which("node")
@@ -154,6 +193,7 @@ def main() -> int:
     else:
         print("❌ 有失败项，见上方输出", flush=True)
     _write_result(fail == 0, tests, stages)
+    _print_summary(fail == 0, tests, stages, failed_tests)
     _onboarding(fail != 0)
     return fail
 

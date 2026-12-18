@@ -125,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     lp.add_argument("--cause", default="", help="失败原因（一句话）")
     lp.add_argument("--fix", default="", help="修复/SOP（一句话）")
     lp.add_argument("--scope", default="", help="作用域")
+    lp.add_argument("--domain", default="", help="领域，如 windows / docker / mcp")
     lp.add_argument("--type", dest="lesson_type", default="lesson")
     lp.add_argument("--tag", action="append", dest="tags", default=[])
     lp.set_defaults(func=_cmd_lesson_add)
@@ -415,6 +416,7 @@ def _cmd_lesson_add(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         scope=args.scope,
         lesson_type=args.lesson_type,
         tags=args.tags,
+        domain=str(args.domain or ""),
     )
     return {"ok": True, "entry": entry}, 0
 

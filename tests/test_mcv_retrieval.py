@@ -7,6 +7,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:  # 顶层模块发现（默认 -s tests）：导入即固定暂存根，必须在仓库外
+    import scratch  # noqa: F401
+except ImportError:  # pragma: no cover - 以包方式发现时（-t .）
+    from . import scratch  # noqa: F401
+
 from mcv.retrieval import read_full, retrieve
 from mcv.retrieval.retrieve import EVIDENCE_DIR, tokenize
 

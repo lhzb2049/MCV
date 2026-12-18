@@ -13,6 +13,11 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+
+try:  # 顶层模块发现（默认 -s tests）：导入即固定暂存根，必须在仓库外
+    import scratch  # noqa: F401
+except ImportError:  # pragma: no cover - 以包方式发现时（-t .）
+    from . import scratch  # noqa: F401
 from unittest import mock
 
 from mcv import rooting
@@ -135,6 +140,37 @@ class TestLocking(unittest.TestCase):
         text = (self.tmp / "blackboard" / "STATE.md").read_text(encoding="utf-8")
         for key in keys:
             self.assertIn(key, text)
+
+
+class TestScratchIsolation(unittest.TestCase):
+    """测试暂存根必须显式在仓库外、也不在任何 git 工作树里（见 tests/__init__.py）。
+
+    暂存根若落在仓库内部：``.mcv-root`` 会被向上搜索命中、``git status`` 也会把
+    测试自己写的文件算成变更 —— 两种情况都会让与代码逻辑无关的用例随机红。
+    """
+
+    @staticmethod
+    def _git_ancestors(path: Path) -> list[Path]:
+        current = path.resolve()
+        return [c for c in [current, *current.parents] if (c / ".git").exists()]
+
+    def test_temp_root_is_outside_repo(self):
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        self.assertFalse(
+            temp_root.is_relative_to(ROOT),
+            "测试暂存根落在仓库内：{0}".format(temp_root),
+        )
+
+    def test_temp_root_has_no_git_ancestor(self):
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        self.assertEqual(
+            [], self._git_ancestors(temp_root), "测试暂存根位于 git 工作树内"
+        )
+
+    def test_repo_itself_is_a_git_work_tree(self):
+        # 负样本：仓库自己带 .git，上面的祖先检查必须能认出这种目录
+        self.assertTrue(self._git_ancestors(ROOT))
+        self.assertTrue(self._git_ancestors(ROOT / "mcv"))
 
 
 if __name__ == "__main__":
