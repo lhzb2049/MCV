@@ -13,9 +13,33 @@ import { apply } from '../index.js'
 
 const repoDir = fileURLToPath(new URL('../../', import.meta.url))
 const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcv-smoke-'))
-for (const name of ['mcv', 'gates', 'contracts', 'blackboard', 'toolbox', 'lessons.jsonl']) {
+// 只复制静态模板：工作区骨架自己搭，不复制仓库的运行态黑板，也不复制 mcv 包。
+// 前者会让测试依赖仓库当前状态，后者会掩盖「代码根与数据根分离」这条新约定。
+for (const name of ['gates', 'contracts', 'toolbox']) {
   fs.cpSync(path.join(repoDir, name), path.join(projectDir, name), { recursive: true })
 }
+fs.mkdirSync(path.join(projectDir, 'blackboard', 'tasks'), { recursive: true })
+fs.writeFileSync(path.join(projectDir, 'blackboard', 'STATE.md'), [
+  '# Blackboard State',
+  '',
+  '- project: smoke',
+  '- goal: smoke goal',
+  '- active_task: ',
+  '- current_stage: idle',
+  '- gate_status: none',
+  '- blocked: false',
+  '- last_evidence: ',
+  '- next_hint: smoke',
+  '- updated_by: mcv',
+  '- updated_at: ',
+  '',
+].join('\n'))
+fs.writeFileSync(path.join(projectDir, 'blackboard', 'FACTS.jsonl'), '')
+fs.writeFileSync(path.join(projectDir, 'lessons.jsonl'), '')
+fs.writeFileSync(
+  path.join(projectDir, '.mcv-root'),
+  JSON.stringify({ mcv_version: '1.0.0', project: 'smoke', code_root: repoDir }, null, 2) + '\n',
+)
 process.on('exit', () => {
   try {
     fs.rmSync(projectDir, { recursive: true, force: true })
@@ -43,21 +67,31 @@ function assert(condition, message) {
 
 const ctx = makeCtx()
 apply(ctx, { projectDir, timeoutMs: 120000 })
-assert(ctx.registered.length === 2, 'apply 只注册 mcv 与 moss 两个工具')
+assert(ctx.registered.length === 1, 'apply 只注册 mcv 一个工具')
 assert(ctx.registered.some((tool) => tool.name === 'mcv'), '注册 mcv 工具')
-assert(ctx.registered.some((tool) => tool.name === 'moss'), '注册 moss 兼容别名')
+assert(!ctx.registered.some((tool) => tool.name === 'moss'), '不再注册 moss 兼容别名')
 
 const mcv = ctx.registered.find((tool) => tool.name === 'mcv')
-const alias = ctx.registered.find((tool) => tool.name === 'moss')
 assert(mcv.parameters && mcv.parameters.properties.action.enum.includes('retrieve'), 'mcv schema 声明 action 枚举')
 assert(mcv.output && typeof mcv.output.render === 'function', 'mcv 带 output.render')
-assert(alias.parameters === mcv.parameters, 'moss 别名复用同一 schema')
-assert(typeof alias.execute === 'function', 'moss 别名带 execute')
 
 const exec = { signal: new AbortController().signal, callId: 'smoke-1', agent: { id: 'smoke-agent' } }
 
 const status0 = await mcv.execute({ action: 'status' }, exec)
 assert(status0.ok === true && status0.data.state.current_stage === 'idle', 'mcv status 读取 seed STATE')
+assert(status0.data.state.project === 'smoke', '插件按 projectDir 读黑板（数据根与代码根分离）')
+
+// 未显式配置 projectDir 时，插件应回落到最近的 .mcv-root 标记根（此处即仓库根）。
+const ctxDefault = makeCtx()
+apply(ctxDefault, {})
+const mcvDefault = ctxDefault.registered.find((tool) => tool.name === 'mcv')
+const defaultFull = await mcvDefault.execute({ action: 'retrieve', full_ref: 'moss/INDEX.md' }, exec)
+assert(
+  defaultFull.ok === true && String(defaultFull.data.content).includes('MCV Index'),
+  '未配置 projectDir 时回落到 .mcv-root 标记根',
+)
+const scopedFull = await mcv.execute({ action: 'retrieve', full_ref: 'moss/INDEX.md' }, exec)
+assert(scopedFull.ok === false, '显式 projectDir 时不会误读代码根的文件')
 
 const created = await mcv.execute({
   action: 'new_task',
@@ -66,8 +100,13 @@ const created = await mcv.execute({
   write_scope: 'src/parser/**',
   gate_cmd: 'python -c "print(\'ok\')"',
   retry_limit: 1,
+  context_refs: '空输入,解析器',
 }, exec)
 assert(created.ok === true && created.data.contract === 'contracts/T-900.md', 'mcv new_task 写入 TaskContract')
+assert(
+  fs.readFileSync(path.join(projectDir, 'contracts', 'T-900.md'), 'utf-8').includes('context_refs'),
+  'mcv new_task 把 context_refs 写进 TaskContract',
+)
 assert(created.data.data && created.data.data.status === 'in_progress', 'mcv new_task 写入任务黑板')
 assert(fs.existsSync(path.join(projectDir, 'contracts', 'T-900.md')), 'TaskContract 文件真实落盘')
 
@@ -138,11 +177,6 @@ assert(handoff.ok === true && handoff.data.handoff === 'handoff/T-900.json', 'mc
 
 const bad = await mcv.execute({ action: 'new_task', goal: '缺参数' }, exec)
 assert(bad.ok === false && bad.error === 'invalid_args', 'mcv 缺少必要参数时报错')
-
-const aliasStatus = await alias.execute({ action: 'status', task_id: 'T-900' }, exec)
-assert(aliasStatus.ok === true && aliasStatus.data.task.task_id === 'T-900', 'moss 别名执行 mcv status')
-const aliasLegacy = await alias.execute({ task: '旧任务' }, exec)
-assert(aliasLegacy.ok === false && aliasLegacy.error === 'legacy_api_removed', '旧 moss 参数返回 legacy_api_removed')
 
 const rendered = mcv.output.render({}, statusTask)
 assert(Array.isArray(rendered) && rendered[0].type === 'text' && rendered[0].text.includes('MCV 状态'), 'mcv 输出渲染正常')

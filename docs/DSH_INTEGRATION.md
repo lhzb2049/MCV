@@ -1,11 +1,12 @@
 # 把 MCV 挂载进 dsh
 
-本仓库的 dsh Host 插件（`dsh-plugin/`）注册两个工具：
+本仓库的 dsh Host 插件（`dsh-plugin/`）只注册**一个**工具：
 
 | 工具 | 定位 |
 | :--- | :--- |
-| `mcv` | **新默认**：TaskContract / 确定性门禁 / 极简黑板 / 证据事实 / Handoff / 检索 / AT Field；不启动重型多 Agent 循环。 |
-| `moss` | **兼容别名**：与 `mcv` 同 schema、同实现。旧 MOSS-Lite 引擎及其子工具已移除；旧参数 `task/provider/hitl` 返回 `legacy_api_removed`。 |
+| `mcv` | TaskContract / 确定性门禁 / 极简黑板 / 证据事实 / Handoff / 检索 / AT Field；不启动重型多 Agent 循环。 |
+
+bundle 名是 `@local/mcv`（旧的 `@local/moss-lite` 已改名）；插件只注册 `mcv`，没有 `moss` 别名。
 
 ```text
 dsh 会话 / dsh 原生 subagent（宿主提供沙箱 / approval / 上下文 / 重试）
@@ -20,21 +21,40 @@ mcv/cli.py → contracts / gate / board / warden / retrieval
    └─ mcv/retrieval/（internal / skills / external，provenance + 预算）
 ```
 
-## 1. 安装 / 重载
+## 1. 安装 / 重载（仅当宿主是 DSH）
 
-插件包在 `dsh-plugin/`（`package.json` 声明 `dsh.bundle.patch`）。
+> 插件是**可选件**：宿主不是 DSH（Cursor / Claude Code / Codex / MiniMax Code 等）时，MCV 的 CLI + 黑板 + 门禁闭环已经完整可用，不必装。
+> 先跑 `python -m mcv host` 判断宿主；若是 DSH，命令会直接给出下面的 `install_bundle` 动作。
+> 仓库里没有 `dsh-plugin/` 时，`python scripts/verify.py` 的插件阶段会 **SKIP** 而不是 FAIL。
 
-- GUI：**Plugins → Add plugin** → 选择目录 `<仓库目录>\dsh-plugin`；
-- Agent / CLI：`plugin_manager(action="install_bundle", target="<仓库目录>\dsh-plugin")`（已安装时沿用现有安装）；
-- 配置模板：`dsh-plugin/cordis.patch.yml`（`projectDir` 留空自动取仓库根；`python` 默认 `python`；`timeoutMs` 默认 600000）。
+插件包在 `dsh-plugin/`（`package.json` 声明 `dsh.bundle.patch`，包名 `@local/mcv`）。两条安装路线：
 
-> 2026-12-16 在 Web GUI 会话中验证：通过 `plugin_manager` 从本地 `dsh-plugin/` 安装后，工具表出现 `mcv` 与 `moss`，`mcv(action="status")` 与 `moss(action="status")` 均可调用并返回 `ok:true`。dsh Host 插件与 client bundle 不同，没有自动 HMR；改动插件后仍需重载插件或新开 dsh 会话再按第 2 节确认。
+| 路线 | 动作 | 备注 |
+| :--- | :--- | :--- |
+| Agent（推荐） | `plugin_manager(action="install_bundle", target="<仓库目录>\dsh-plugin")` | DSH 会话里的 agent 直接调宿主工具；`python -m mcv host` 会原样给出这一行 |
+| GUI | **Plugins → Add plugin** → 选择目录 `<仓库目录>\dsh-plugin` | 装完需重载插件或新开会话 |
 
-> **多 clone 注意：** 插件默认 `projectDir` 是**已安装插件目录的上一级**，不是当前会话工作目录。若 profile 仍链接旧 clone，`mcv` 工具读写的就是旧 clone 的黑板；在新 clone 里请用 CLI `python -m mcv --root <新clone>`，或从新 clone 重新 install 插件 / 配置 `projectDir`。本次展开从当前 clone 的 `dsh-plugin/` 安装，并已确认 `mcv(action="status")` 读取当前 clone；换 clone 后需重新安装或配置 `projectDir`。
+- 配置模板：`dsh-plugin/cordis.patch.yml`（`codeRoot` / `projectDir` 留空自动解析；`python` 默认 `python`；`timeoutMs` 默认 600000）。
+- **CLI 自己不装插件**：`python -m mcv host` 只探测并给出上面的动作（它看不到宿主的工具表，硬装会绕过宿主审批与版本管理）。
+
+### 代码根 / 数据根分离
+
+插件不再猜「已安装插件目录的上一级」，而是分别解析两个根：
+
+| 配置 | 含义 | 默认解析 |
+| :--- | :--- | :--- |
+| `codeRoot` | 代码根：`python -m mcv` 可导入的位置（spawn 的 cwd） | 向上找含 `mcv/__main__.py` 的目录；可用 `MCV_CODE_ROOT` 覆盖 |
+| `projectDir` | 数据根：工作区（合同 / 黑板 / 证据所在） | 向上找 `.mcv-root` 标记目录；可用 `projectDir` 配置显式指定 |
+
+命令始终是 `python -m mcv --json --root <projectDir> ...`，但进程 cwd 是 `codeRoot`——因此工作区里不需要再放一份 `mcv` 包。
+
+> 2026-12-16 在 Web GUI 会话中验证：通过 `plugin_manager` 从本地 `dsh-plugin/` 安装后，工具表出现 `mcv`（当时还有 `moss` 别名，现已移除），`mcv(action="status")` 可调用并返回 `ok:true`。dsh Host 插件与 client bundle 不同，没有自动 HMR；改动插件后仍需重载插件或新开 dsh 会话再按第 2 节确认。
+
+> **多 clone 注意：** 插件现在分别解析 `codeRoot`（含 `mcv/__main__.py` 的目录）与 `projectDir`（最近的 `.mcv-root` 标记目录）。若 profile 仍链接旧 clone，`mcv` 工具读写的就是旧 clone 的黑板；在新 clone 里请用 CLI `python -m mcv --root <新clone>`，或从新 clone 重新 install 插件 / 显式配置 `projectDir` 与 `codeRoot`。
 
 ## 2. 验证加载
 
-- 新会话 / 重载后的工具表应出现 `mcv` 与 `moss`（且不再有旧 `moss_delegations` / `moss_human` / `moss_handoff`）。
+- 新会话 / 重载后的工具表应出现 `mcv`（且不再有 `moss` 别名与旧 `moss_delegations` / `moss_human` / `moss_handoff`）。
 - 在 dsh 里调用一次：
 
 ```text
@@ -64,6 +84,7 @@ node dsh-plugin/test/tool_smoke.mjs
 | `gate_timeout` / `retry_limit` | int | 门禁超时秒数 / 重试上限 |
 | `trigger_explicit` | string | GUI / CUA / 外部检索的显式触发；`allow_external=true` 时必填 |
 | `constraints` / `risk_notes` | string | 正式约束 / 高危说明（高危仍走宿主 approval） |
+| `context_refs` | string | `new_task`：取材关键词；检索时自动并入查询（`mcv/retrieval/retrieve.py`） |
 | `allow_external` | bool | 显式允许外部检索 / 设置合同 retrieval 策略 |
 | `allowed_sources` | string | 允许来源：`docs, web, github, …`（留空不限制） |
 | `require_citations` | bool | 外部断言引用要求（默认 true）；传 `false` 生成 `--no-require-citations` |
@@ -79,7 +100,6 @@ node dsh-plugin/test/tool_smoke.mjs
 约定：
 - `gate` 的 `task_id` 与 `gate_cmd` 二选一；有合同走合同，无合同 ad-hoc（证据 task_id 默认 `T-000`）。
 - `retrieve(scope=external)` 的 `allow_external` 不能越过 TaskContract 的 `allow_external=false`；外部抓取为不可信输入。
-- `moss` 工具共用同一 schema；如果传入旧式 `task/provider/hitl` 而无 `action`，返回 `{ok:false,error:"legacy_api_removed"}`。
 
 ## 4. 返回形状
 
@@ -96,7 +116,7 @@ mcv(action="check_scope", task_id="T-001", paths=["src/parser/parser.py"])
 mcv(action="handoff", task_id="T-001", reason="ambiguous", ask="选 A 还是 B？", options=["A", "B"])
 ```
 
-等价 CLI：`python -m mcv --json --root . <command>`；`moss.cmd` / `bin/moss` / `python -m moss` 是同一 CLI 的兼容别名。
+等价 CLI：`python -m mcv --json --root . <command>`；`mcv.cmd` / `bin/mcv` 是同一 CLI 的启动器。
 
 ## 5. HITL / 安全边界
 
@@ -109,7 +129,9 @@ mcv(action="handoff", task_id="T-001", reason="ambiguous", ask="选 A 还是 B�
 
 | 现象 | 检查 |
 | --- | --- |
-| 工具表还是旧 `moss` 参数 | 重载插件 / 新开会话；本次未重启 dsh |
+| 工具表还是旧 `moss` 参数 | 重载插件 / 新开会话；`moss` 别名已移除，只应出现 `mcv` |
+| PATH 上的 `dsh` 命令跑不起来 | 本机实测：npm 全局 shim 指向的 `node_modules/@deepseek-ai/dsh/lib/bin.js` 缺失 → `MODULE_NOT_FOUND`（坏安装）。此时改走 GUI / 会话内 agent 路线，不要卡在 CLI 上 |
+| 想知道该不该装插件 | `python -m mcv host`（agent 可加 `--host dsh` 显式声明它看到的宿主） |
 | `mcv` 执行失败 / `invalid_json` | 在仓库根手动跑 `python -m mcv --json status`，检查 Python 3.11+ 与 `projectDir` |
 | 门禁总红 | `python -m mcv --json status --task T-XXX` 看 `last_gate` / `open_issues`，读 evidence 尾部 |
 | 外部检索被拒 | 合同 `allow_external=true` 且 `trigger_explicit` 非空；来源在 `allowed_sources` 内 |

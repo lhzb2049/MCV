@@ -753,7 +753,7 @@ class TestCliAndBranding(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 cli_main(["--version"])
         self.assertEqual(ctx.exception.code, 0)
-        self.assertIn("MCV 1.0.0 (MOSS-Lite compatible) — answer=42, towel=onboard", out.getvalue())
+        self.assertIn("MCV 1.0.0 — answer=42, towel=onboard", out.getvalue())
         out2 = io.StringIO()
         with contextlib.redirect_stdout(out2):
             code = cli_main(["version"])
@@ -798,7 +798,6 @@ class TestCliAndBranding(unittest.TestCase):
             self.assertIn("Geofront 展开完成", celebrate.call_args.args[3])
             for rel in (
                 "contracts/TEMPLATE.md",
-                "contracts/CR-TEMPLATE.md",
                 "handoff/TEMPLATE.json",
                 "toolbox/INDEX.md",
                 "moss/INDEX.md",
@@ -877,7 +876,7 @@ class TestBranding(unittest.TestCase):
             self.assertTrue(branding.print_banner(io.StringIO(), tty=True))
             if sys.platform == "win32":
                 with mock.patch(
-                    "mcv.branding._run_powershell_detached", return_value=True
+                    "mcv.branding._run_powershell_file", return_value=True
                 ) as launch:
                     self.assertTrue(branding.play_cue(ROOT, "connect-success", tty=False))
                     self.assertTrue(branding.send_notification("T", "M", tty=False))
@@ -891,44 +890,22 @@ class TestBranding(unittest.TestCase):
             stream = io.StringIO()
             branding.log_path_denied(stream)
             self.assertEqual(stream.getvalue().strip(), "[AT FIELD] path_escape rejected — write_scope violated")
-            stream2 = io.StringIO()
-            branding.log_terminal_dogma(stream2)
-            self.assertEqual(stream2.getvalue().strip(), "[TERMINAL DOGMA] override refused — fail-closed")
         with self._env(MCV_EASTER_EGG="0"):
             self.assertFalse(branding.human_mode(True, False, False))
             stream = io.StringIO()
             branding.log_path_denied(stream)
             self.assertEqual(stream.getvalue(), "")
 
-    def test_audio_never_scheduled_for_non_tty_or_disabled_egg(self):
-        with self._env(MCV_EASTER_EGG="1"):
-            self.assertFalse(branding.play_deploy_audio(ROOT, tty=False))
-        with self._env(MCV_EASTER_EGG="0"):
-            self.assertFalse(branding.play_deploy_audio(ROOT, tty=True))
-        if sys.platform == "win32":
-            with self._env(MCV_EASTER_EGG="1"):
-                with mock.patch("mcv.branding.subprocess.Popen") as popen:
-                    self.assertTrue(branding.play_deploy_audio(ROOT, tty=True))
-                    self.assertEqual(popen.call_count, 1)
-                    argv = popen.call_args.args[0]
-                    kwargs = popen.call_args.kwargs
-                    self.assertEqual(argv[0], sys.executable)
-                    self.assertIn("-c", argv)
-                    self.assertIn("play_sync", argv[-2])
-                    self.assertEqual(argv[-1], str(ROOT.resolve()))
-                    self.assertTrue(
-                        kwargs["creationflags"] & getattr(subprocess, "DETACHED_PROCESS", 0)
-                    )
-                    self.assertTrue(
-                        kwargs["creationflags"] & getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                    )
-                import winsound
+    def test_play_sync_plays_deploy_wav(self):
+        if sys.platform != "win32":
+            self.skipTest("winsound 仅在 Windows 可用")
+        import winsound
 
-                with mock.patch("winsound.PlaySound") as play_sound:
-                    branding.play_sync(ROOT)
-                    play_sound.assert_called_once_with(
-                        str(ROOT.resolve() / "assets" / "mcv_deploy.wav"), winsound.SND_FILENAME
-                    )
+        with mock.patch("winsound.PlaySound") as play_sound:
+            branding.play_sync(ROOT)
+            play_sound.assert_called_once_with(
+                str(ROOT.resolve() / "assets" / "mcv_deploy.wav"), winsound.SND_FILENAME
+            )
 
 
 class TestLessons(unittest.TestCase):
@@ -962,6 +939,51 @@ class TestLessons(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(json.loads(lines[0])["gate"], "old")
         self.assertEqual(json.loads(lines[1])["gate"], "new")
+
+
+class TestRootResolutionAndScopeErrors(unittest.TestCase):
+    """新根解析与 AT Field 报错路径（根标记 / 非 git 根）。"""
+
+    def test_cli_root_follows_marker_above_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            Blackboard(root).init(project="demo")
+            sub = root / "sub"
+            sub.mkdir()
+            cwd = os.getcwd()
+            os.chdir(sub)
+            try:
+                code, out, err = invite(["--json", "init", "--project", "demo"])
+            finally:
+                os.chdir(cwd)
+            payload = json.loads(out)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(Path(payload["root"]), root.resolve())
+
+    def test_cli_scope_reports_git_unavailable_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bb = Blackboard(root)
+            bb.init(project="demo")
+            contract = TaskContract(
+                task_id="T-001",
+                goal="修好 parser 空输入报错",
+                write_scope=["src/parser/**"],
+                gate_cmd=py_cmd("print(1)"),
+            )
+            bb.create_task(contract)
+            with mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(root)}):
+                code, payload, err = invoke_json(root, "check-scope", "--task", "T-001")
+            self.assertEqual(code, 2)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["error"], "scope_check_unavailable")
+            self.assertIn("--path", payload["reason"])
+            self.assertNotIn("Traceback", err)
+
+    def test_marker_and_launchers_are_system_paths(self):
+        self.assertTrue(is_system_path(".mcv-root", "T-001"))
+        self.assertTrue(is_system_path("mcv.cmd", "T-001"))
+        self.assertTrue(is_system_path("bin/mcv", "T-001"))
 
 
 if __name__ == "__main__":

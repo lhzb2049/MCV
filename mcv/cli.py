@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import branding, onboarding
+from . import branding, hostenv, onboarding, rooting
 from .board import Blackboard, BoardError
 from .contracts import (
     ContractError,
@@ -18,7 +18,12 @@ from .contracts import (
     next_task_id,
 )
 from .gate import run_gate
-from .lessons import LessonError, LessonStore
+from .intake import build_intake
+from .lessons import LessonError, LessonStore, suggest_candidates
+from .locking import LockBusy
+from .memory import MemoryError, MemoryStore
+from .toolbox import candidates as toolbox_candidates
+from .toolbox import graduate as toolbox_graduate
 from .warden import check_scope
 
 
@@ -126,6 +131,79 @@ def build_parser() -> argparse.ArgumentParser:
     lp = lesson_sub.add_parser("list", help="列出最近经验")
     lp.add_argument("--limit", type=int, default=20)
     lp.set_defaults(func=_cmd_lesson_list)
+    lp = lesson_sub.add_parser("suggest", help="从门禁证据里挖候选经验（只读，不写盘）")
+    lp.add_argument("--task", default="", help="只取某个任务的证据")
+    lp.add_argument("--limit", type=int, default=10)
+    lp.set_defaults(func=_cmd_lesson_suggest)
+    lp = lesson_sub.add_parser("search", help="检索教训（按证据等级过滤；未命中给出 intake）")
+    lp.add_argument("query", help="检索词")
+    lp.add_argument("--level", default="", help="最低证据等级（E0..E4）")
+    lp.add_argument("--domain", default="", help="只看某个领域")
+    lp.add_argument("--top-k", type=int, default=5)
+    lp.set_defaults(func=_cmd_lesson_search)
+    lp = lesson_sub.add_parser("intake", help="登记一条落空的教训（level=E0，待复核）")
+    lp.add_argument("--cause", required=True, help="发生了什么（一句话）")
+    lp.add_argument("--fix", default="", help="怎么修的（一句话）")
+    lp.add_argument("--gate", default="", help="对应门禁命令")
+    lp.add_argument("--scope", default="", help="作用域")
+    lp.add_argument("--domain", default="", help="领域，如 windows / docker / mcp")
+    lp.set_defaults(func=_cmd_lesson_intake)
+    lp = lesson_sub.add_parser("promote", help="按证据阶梯把教训升一级（只追加晋级记录）")
+    lp.add_argument("--lesson", required=True, help="教训 id")
+    lp.add_argument("--to", required=True, help="目标等级 E1..E4")
+    lp.add_argument("--who", default="", help="谁做的复核")
+    lp.add_argument("--reason", default="", help="凭什么升级（一句话）")
+    lp.set_defaults(func=_cmd_lesson_promote)
+    lp = lesson_sub.add_parser("usage", help="记录一次复用（不同 client 的复用决定 E4）")
+    lp.add_argument("--lesson", required=True, help="教训 id")
+    lp.add_argument("--outcome", required=True, choices=["solved", "partial", "miss"])
+    lp.add_argument("--client", required=True, help="使用者标识（模型 / 宿主 / 人）")
+    lp.set_defaults(func=_cmd_lesson_usage)
+
+    p = sub.add_parser("memory", help="会话记忆库：事件是唯一真相，遗忘是设计")
+    memory_sub = p.add_subparsers(dest="memory_command", metavar="ACTION")
+    mp = memory_sub.add_parser("remember", help="追加一条事件")
+    mp.add_argument(
+        "--kind",
+        required=True,
+        choices=["accident", "correction", "decision", "learn", "done"],
+        help="事件类型：事故 / 纠正 / 决策 / 学到 / 做完",
+    )
+    mp.add_argument("--title", required=True, help="一句话标题")
+    mp.add_argument("--detail", default="", help="细节")
+    mp.add_argument("--weight", type=int, default=80, help="重要性 0..100")
+    mp.add_argument("--client", default="", help="记录者标识")
+    mp.add_argument("--tag", action="append", dest="tags", default=[], help="可重复")
+    mp.set_defaults(func=_cmd_memory_remember)
+    mp = memory_sub.add_parser("recall", help="检索事件（附派生事实与程序）")
+    mp.add_argument("query", help="检索词")
+    mp.add_argument("--top-k", type=int, default=5)
+    mp.set_defaults(func=_cmd_memory_recall)
+    mp = memory_sub.add_parser("brief", help="动手前简报：禁令 / 同类事故 / 相关教训 / 程序")
+    mp.add_argument("--about", required=True, help="我要做什么")
+    mp.add_argument("--top-k", type=int, default=5)
+    mp.set_defaults(func=_cmd_memory_brief)
+    mp = memory_sub.add_parser("stats", help="记忆库体检")
+    mp.set_defaults(func=_cmd_memory_stats)
+    mp = memory_sub.add_parser("forget", help="显式休眠一条事件（事故与教训不可遗忘）")
+    mp.add_argument("--id", required=True, help="事件 id")
+    mp.set_defaults(func=_cmd_memory_forget)
+    mp = memory_sub.add_parser("consolidate", help="把重复事件合并成事实视图（不删原始）")
+    mp.set_defaults(func=_cmd_memory_consolidate)
+
+    p = sub.add_parser("toolbox", help="稳定尺规索引：毕业候选与落库")
+    toolbox_sub = p.add_subparsers(dest="toolbox_command", metavar="ACTION")
+    tp = toolbox_sub.add_parser("candidates", help="统计毕业候选（只读）")
+    tp.set_defaults(func=_cmd_toolbox_candidates)
+    tp = toolbox_sub.add_parser("graduate", help="把一条尺规写进 toolbox/INDEX.md")
+    tp.add_argument("--name", required=True, help="尺规名称（索引里的小节标题）")
+    tp.add_argument("--summary", required=True, help="一句话摘要：做什么、何时用")
+    tp.add_argument("--full", default="", help="全文位置，如 toolbox/<name>/SKILL.md")
+    tp.add_argument("--entry", default="", help="入口命令 / 函数")
+    tp.add_argument("--support", default="", help="依赖 / 辅助工具，逗号分隔")
+    tp.add_argument("--check", default="", help="建议门禁 / 断言，逗号分隔")
+    tp.add_argument("--avoid", default="", help="常见失败模式，逗号分隔")
+    tp.set_defaults(func=_cmd_toolbox_graduate)
 
     p = sub.add_parser("retrieve", help="按需检索 internal / skills / external；--full 回读全文")
     p.add_argument("query", nargs="?", default="", help="检索词")
@@ -147,29 +225,65 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-evidence", action="store_true", help="越界时不写 scope 证据（仅供测试/调试）")
     p.set_defaults(func=_cmd_scope)
 
-    p = sub.add_parser("checklist", help="列出 MCV 展开教程的 6 步任务清单与语音/通知彩蛋映射")
+    p = sub.add_parser(
+        "onboarding",
+        help="首检即任务：判定 6 步完成情况，对首次达成的步骤点彩蛋（已点过不再重复）",
+    )
+    p.add_argument(
+        "action",
+        nargs="?",
+        default="run",
+        help="run（默认）/ checklist / doctor / celebrate / 直接给步骤 id",
+    )
+    p.add_argument("step", nargs="?", help="celebrate 的步骤 id")
+    p.add_argument("--failed", action="store_true", help="失败分支：播放 failure-warning 并显示失败文字")
+    p.add_argument("--detail", default="", help="附加到通知末尾的动态细节（如测试数量 / task id）")
+    p.add_argument("--silent", action="store_true", help="不打印 JSON（供 verify.py 等脚本调用）")
+    p.add_argument("--force", action="store_true", help="强制重播（默认幂等：已播过就跳过）")
+    p.set_defaults(func=_cmd_onboarding)
+
+    # ---- 兼容别名：功能已并入 `mcv onboarding`，保留旧命令名不破坏既有调用方
+    p = sub.add_parser("checklist", help="（已并入 mcv onboarding checklist）列出 6 步清单与彩蛋映射")
     p.set_defaults(func=_cmd_checklist)
 
-    p = sub.add_parser("doctor", help="检查本机 Python / Node / Git / Bash 与仓库结构（只读）")
+    p = sub.add_parser("doctor", help="（已并入 mcv onboarding doctor）检查本机 Python / Node / Git / Bash")
     p.set_defaults(func=_cmd_doctor)
 
     p = sub.add_parser(
+        "host",
+        help="探测宿主环境（DSH / 其他）与 dsh 插件安装建议（只读；插件是可选件）",
+    )
+    p.add_argument(
+        "--host",
+        dest="declared_host",
+        default="",
+        help="agent 显式声明宿主（agent 看得见宿主工具表，CLI 看不见）：dsh / unknown",
+    )
+    p.set_defaults(func=_cmd_host)
+
+    p = sub.add_parser(
         "celebrate",
-        help="为 MCV 展开清单的某一步播放语音彩蛋并发送文字通知（交互 TTY；agent 非 TTY 可设 MCV_EGG_FORCE=1）",
+        help="（已并入 mcv onboarding celebrate）为某一步播放语音彩蛋并发送文字通知",
     )
     p.add_argument("step", choices=[item["id"] for item in onboarding.CHECKLIST])
     p.add_argument("--failed", action="store_true", help="失败分支：播放 failure-warning 并显示失败文字")
     p.add_argument("--detail", default="", help="附加到通知末尾的动态细节（如测试数量 / task id）")
-    p.add_argument("--silent", action="store_true", help="不打印 JSON（供 verify.sh 等交互脚本调用）")
+    p.add_argument("--silent", action="store_true", help="不打印 JSON（供 verify.py 等脚本调用）")
+    p.add_argument("--force", action="store_true", help="强制重播（默认幂等：已播过就跳过）")
+    p.add_argument(
+        "--if-not-auto",
+        action="store_true",
+        help="（已默认开启，保留兼容）该步已播过就跳过",
+    )
     p.set_defaults(func=_cmd_celebrate)
 
     return parser
 
 
 def _root(args: argparse.Namespace) -> Path:
-    if args.root:
-        return Path(args.root).resolve()
-    return Path.cwd().resolve()
+    """解析数据根：显式 --root > MCV_ROOT > .mcv-root 标记 > 当前目录。"""
+
+    return rooting.resolve_data_root(args.root)
 
 
 def _cmd_init(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
@@ -312,6 +426,113 @@ def _cmd_lesson_list(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     return {"ok": True, "count": len(entries), "lessons": entries[-limit:] if limit else []}, 0
 
 
+def _cmd_lesson_suggest(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """从门禁证据里挖候选经验：机器出候选，人 / agent 确认后再 lesson add。"""
+    items = suggest_candidates(_root(args), task_id=str(args.task or ""), limit=int(args.limit))
+    return {"ok": True, "count": len(items), "candidates": items}, 0
+
+
+def _cmd_toolbox_candidates(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """毕业候选：只读统计，阈值可调；落库由人 / agent 决定。"""
+    return toolbox_candidates(_root(args)), 0
+
+
+def _cmd_toolbox_graduate(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """显式落库：把一条尺规写进 toolbox/INDEX.md。"""
+    try:
+        result = toolbox_graduate(
+            _root(args),
+            args.name,
+            args.summary,
+            full=args.full,
+            entry=args.entry,
+            support=args.support,
+            check=args.check,
+            avoid=args.avoid,
+        )
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
+    return result, 0
+
+
+def _cmd_lesson_search(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """检索教训；未命中时按约定给出一条可直接登记的 intake。"""
+    result = LessonStore(_root(args)).search(
+        args.query, level=str(args.level or ""), domain=str(args.domain or ""), top_k=int(args.top_k)
+    )
+    result["ok"] = True
+    return result, 0
+
+
+def _cmd_lesson_intake(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """登记一条落空（intake）：level=E0，等复核后晋级。"""
+    store = LessonStore(_root(args))
+    draft = build_intake(args.cause, cause=args.cause, domain=str(args.domain or ""))
+    entry = store.add(
+        gate=str(args.gate or ""),
+        result="intake",
+        cause=str(args.cause or ""),
+        fix=str(args.fix or ""),
+        scope=str(args.scope or ""),
+        lesson_type="intake",
+        level="E0",
+        domain=str(args.domain or ""),
+    )
+    return {"ok": True, "entry": entry, "draft": draft, "next": "mcv lesson promote --lesson {0} --to E1".format(entry["id"])}, 0
+
+
+def _cmd_lesson_promote(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """按证据阶梯晋级（只追加 promotion 记录）。"""
+    result = LessonStore(_root(args)).promote(
+        args.lesson, args.to, who=str(args.who or ""), reason=str(args.reason or "")
+    )
+    return result, 0
+
+
+def _cmd_lesson_usage(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """记录一次复用；两个不同 client 的复用才能升到 E4。"""
+    result = LessonStore(_root(args)).record_usage(
+        args.lesson, outcome=str(args.outcome), client=str(args.client)
+    )
+    return result, 0
+
+
+def _cmd_memory_remember(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    entry = MemoryStore(_root(args)).append(
+        kind=str(args.kind),
+        title=str(args.title),
+        detail=str(args.detail or ""),
+        weight=int(args.weight),
+        client=str(args.client or ""),
+        tags=list(args.tags or []),
+    )
+    return {"ok": True, "entry": entry}, 0
+
+
+def _cmd_memory_recall(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    result = MemoryStore(_root(args)).recall(str(args.query), top_k=int(args.top_k))
+    result["ok"] = True
+    return result, 0
+
+
+def _cmd_memory_brief(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    result = MemoryStore(_root(args)).brief(str(args.about), top_k=int(args.top_k))
+    result["ok"] = True
+    return result, 0
+
+
+def _cmd_memory_stats(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    return MemoryStore(_root(args)).stats(), 0
+
+
+def _cmd_memory_forget(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    return MemoryStore(_root(args)).forget(str(args.id)), 0
+
+
+def _cmd_memory_consolidate(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    return MemoryStore(_root(args)).consolidate(), 0
+
+
 def _cmd_retrieve(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     root = _root(args)
     from .retrieval import read_full, retrieve
@@ -323,11 +544,18 @@ def _cmd_retrieve(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         raise CliError("retrieve 需要 query，或使用 --full REF 回读")
     policy = None
     allow_external = bool(args.allow_external)
+    require_citations = False
+    max_rounds = None
     if args.task:
         contract = load_task_contract(root, args.task)
-        policy = contract.retrieval.to_dict()
+        # 合同整体 + retrieval 策略合并：allowed_sources 等仍在顶层，
+        # context_refs 也能被检索层看到（query 扩展）。
+        policy = contract.to_dict()
+        policy.update(contract.retrieval.to_dict())
         # TaskContract 的 retrieval 策略是权威的；--allow-external 不能越过契约。
         allow_external = contract.retrieval.allow_external
+        require_citations = contract.retrieval.require_citations
+        max_rounds = contract.retrieval.max_retrieval_rounds
     result = retrieve(
         root=root,
         query=args.query,
@@ -339,6 +567,8 @@ def _cmd_retrieve(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         source=args.source,
         allow_external=allow_external,
         contract=policy,
+        require_citations=require_citations,
+        max_rounds=max_rounds,
     )
     result["ok"] = True
     return result, 0
@@ -348,11 +578,30 @@ def _cmd_scope(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     root = _root(args)
     contract = load_task_contract(root, args.task)
     paths = args.paths or None
-    result = check_scope(root, contract, paths, write_evidence=not args.no_evidence)
+    try:
+        result = check_scope(root, contract, paths, write_evidence=not args.no_evidence)
+    except RuntimeError as exc:
+        # 非 git 根目录：给干净的结构化报错，不抛裸 traceback。
+        return (
+            {
+                "ok": False,
+                "error": "scope_check_unavailable",
+                "reason": str(exc),
+                "hint": "当前 root 不是 git 仓库；用 --path 显式指定路径，或先 git init",
+            },
+            2,
+        )
     if result.get("error") == "path_denied":
         # 彩蛋只进人类 stderr；--json/--quiet/CI 不输出，错误码不变。
         branding.log_path_denied(enabled=not args.quiet and not args.json)
     return result, (0 if result.get("ok") else 2)
+
+
+def _cmd_host(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    declared = str(getattr(args, "declared_host", "") or "").strip().lower()
+    if declared and declared not in {"dsh", "unknown"}:
+        raise CliError("--host 只能是 dsh 或 unknown")
+    return hostenv.detect_host(declared=declared), 0
 
 
 def _cmd_checklist(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
@@ -364,18 +613,55 @@ def _cmd_doctor(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     return result, (0 if result.get("ok") else 1)
 
 
-def _cmd_celebrate(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+def _celebrate_step(args: argparse.Namespace, step: str) -> tuple[dict[str, Any], int]:
+    """给某一步点彩蛋（默认幂等：已播过就跳过，除非 --force）。"""
+
     tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
     result = onboarding.emit_step(
-        args.step,
+        step,
         tty=tty,
         quiet=args.quiet,
         json_mode=args.json,
         failed=args.failed,
         detail=args.detail,
         asset_root=Path(__file__).resolve().parents[1],
+        root=_root(args),
+        force=bool(getattr(args, "force", False)),
     )
     return result, 0
+
+
+def _cmd_celebrate(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    return _celebrate_step(args, args.step)
+
+
+def _cmd_onboarding(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
+    """首检即任务：判定 6 步完成情况，对首次达成的步骤各点一次彩蛋。"""
+
+    action = str(getattr(args, "action", "") or "run").strip()
+    if action == "checklist":
+        return _cmd_checklist(args)
+    if action == "doctor":
+        return _cmd_doctor(args)
+    if action == "run":
+        tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
+        result = onboarding.run_onboarding(
+            _root(args),
+            tty=tty,
+            quiet=args.quiet,
+            json_mode=args.json,
+            asset_root=Path(__file__).resolve().parents[1],
+            force=bool(getattr(args, "force", False)),
+        )
+        return result, 0
+    if action == "celebrate":
+        step = str(getattr(args, "step", "") or "").strip()
+        if not step:
+            raise CliError("onboarding celebrate 需要步骤 id（见 mcv onboarding checklist）")
+        return _celebrate_step(args, step)
+    if action in {item["id"] for item in onboarding.CHECKLIST}:
+        return _celebrate_step(args, action)
+    raise CliError(f"未知 onboarding 动作：{action}")
 
 
 def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
@@ -399,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
     base_root = Path(__file__).resolve().parents[1]
     try:
         payload, code = _dispatch(args)
-    except (ContractError, BoardError, LessonError, CliError, ValueError, OSError) as exc:
+    except (ContractError, BoardError, LessonError, CliError, LockBusy, ValueError, OSError) as exc:
         err = {
             "ok": False,
             "error": getattr(exc, "code", "mcv_error"),
@@ -418,15 +704,15 @@ def main(argv: list[str] | None = None) -> int:
         ):
             branding.print_banner(tty=tty, quiet=args.quiet, json_mode=args.json)
             # 音频素材属于 MCV 基础仓库（base vehicle），不是目标项目根。
-            msg = onboarding.step_message("unfold", detail=str(root))
-            branding.enqueue_celebration(
-                base_root,
-                msg["cue"],
-                msg["title"],
-                msg["message"],
+            # 走 emit_step 以便记账：同一工作区的「展开完成」只响一次。
+            onboarding.emit_step(
+                "unfold",
                 tty=tty,
                 quiet=args.quiet,
                 json_mode=args.json,
+                detail=str(root),
+                asset_root=base_root,
+                root=root,
             )
         if not getattr(args, "silent", False):
             print(json.dumps(payload, ensure_ascii=False))

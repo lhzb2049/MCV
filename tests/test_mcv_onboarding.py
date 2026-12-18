@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from mcv import branding, onboarding
+from mcv.board import Blackboard
 from mcv.cli import main as cli_main
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,7 +81,7 @@ class TestChecklist(unittest.TestCase):
     def test_doctor_reports_environment_and_repo(self):
         result = onboarding.run_doctor()
         names = [check["name"] for check in result["checks"]]
-        self.assertEqual(names, ["repo", "python", "node", "git", "bash"])
+        self.assertEqual(names, ["repo", "python", "node", "git", "bash", "host"])
         by_name = {check["name"]: check for check in result["checks"]}
         self.assertTrue(by_name["repo"]["ok"])
         self.assertTrue(by_name["python"]["ok"])
@@ -88,37 +89,61 @@ class TestChecklist(unittest.TestCase):
         self.assertTrue(by_name["git"]["ok"])
         self.assertTrue(by_name["bash"]["ok"], by_name["bash"])
         self.assertTrue(result["ok"])
-        self.assertIn("celebrate env", result["next"])
+        self.assertIn("onboarding", result["next"])
+        self.assertIn("verify.py", result["next"])
 
     def test_emit_step_schedules_cue_notification_and_failure_branch(self):
         scheduled = {"audio_scheduled": True, "notification_scheduled": True}
-        with mock.patch.object(
-            branding, "enqueue_celebration", return_value=scheduled
-        ) as enqueue:
-            result = onboarding.emit_step("env", tty=True, asset_root=ROOT, detail="Python 3.11")
-            enqueue.assert_called_once_with(
-                ROOT,
-                "pair-success",
-                "MCV 展开 [2/6] 本机环境就绪",
-                "本机环境就绪：Python / Node / Git / Bash 检查通过。 · Python 3.11",
-                tty=True,
-                quiet=False,
-                json_mode=False,
-            )
-            self.assertTrue(result["audio_scheduled"])
-            self.assertTrue(result["notification_scheduled"])
-        with mock.patch.object(
-            branding, "enqueue_celebration", return_value=scheduled
-        ) as enqueue:
-            onboarding.emit_step("verify", tty=True, failed=True, asset_root=ROOT)
-            self.assertEqual(enqueue.call_args.args[1], "failure-warning")
-        with mock.patch.object(
-            branding, "enqueue_celebration", return_value=scheduled
-        ) as enqueue:
-            onboarding.emit_step("unfold", tty=True, asset_root=ROOT)
-            self.assertEqual(enqueue.call_count, 1)
-            self.assertEqual(enqueue.call_args.args[0], ROOT)
-            self.assertEqual(enqueue.call_args.args[1], "deploy")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(
+                branding, "enqueue_celebration", return_value=scheduled
+            ) as enqueue:
+                result = onboarding.emit_step(
+                    "env", tty=True, asset_root=ROOT, root=root, detail="Python 3.11"
+                )
+                enqueue.assert_called_once_with(
+                    ROOT,
+                    "pair-success",
+                    "MCV 展开 [2/6] 本机环境就绪",
+                    "本机环境就绪：Python / Node / Git / Bash 检查通过。 · Python 3.11",
+                    tty=True,
+                    quiet=False,
+                    json_mode=False,
+                )
+                self.assertTrue(result["audio_scheduled"])
+                self.assertTrue(result["notification_scheduled"])
+                self.assertFalse(result["skipped"])
+            # 幂等：同一工作区再点一次就跳过，不重复排队（“之后不重复”）。
+            with mock.patch.object(
+                branding, "enqueue_celebration", return_value=scheduled
+            ) as enqueue:
+                again = onboarding.emit_step("env", tty=True, asset_root=ROOT, root=root)
+                self.assertTrue(again["skipped"])
+                self.assertEqual(again["reason"], "already_celebrated")
+                enqueue.assert_not_called()
+            # --force 强制重播。
+            with mock.patch.object(
+                branding, "enqueue_celebration", return_value=scheduled
+            ) as enqueue:
+                forced = onboarding.emit_step(
+                    "env", tty=True, asset_root=ROOT, root=root, force=True
+                )
+                self.assertFalse(forced["skipped"])
+                enqueue.assert_called_once()
+            # 失败分支永远播。
+            with mock.patch.object(
+                branding, "enqueue_celebration", return_value=scheduled
+            ) as enqueue:
+                onboarding.emit_step("verify", tty=True, failed=True, asset_root=ROOT, root=root)
+                self.assertEqual(enqueue.call_args.args[1], "failure-warning")
+            with mock.patch.object(
+                branding, "enqueue_celebration", return_value=scheduled
+            ) as enqueue:
+                onboarding.emit_step("unfold", tty=True, asset_root=ROOT, root=root)
+                self.assertEqual(enqueue.call_count, 1)
+                self.assertEqual(enqueue.call_args.args[0], ROOT)
+                self.assertEqual(enqueue.call_args.args[1], "deploy")
 
     @unittest.skipUnless(sys.platform == "win32", "WPF MediaPlayer 彩蛋仅在 Windows 自动调度")
     def test_play_cue_spawns_detached_powershell_media_player(self):
@@ -128,13 +153,13 @@ class TestChecklist(unittest.TestCase):
             argv = popen.call_args.args[0]
             kwargs = popen.call_args.kwargs
             self.assertEqual(argv[0], "powershell.exe")
-            self.assertIn("-EncodedCommand", argv)
+            self.assertIn("-File", argv)
             self.assertNotIn("-WindowStyle", argv)
-            script = base64.b64decode(argv[-1]).decode("utf-16-le")
-            self.assertIn("MediaPlayer", script)
-            self.assertIn("connect-success.mp3", base64.b64decode(
-                script.split("FromBase64String('", 1)[1].split("')", 1)[0]
-            ).decode("utf-8"))
+            script_path = Path(argv[argv.index("-File") + 1])
+            self.assertTrue(script_path.is_file())
+            self.assertIn("MediaPlayer", script_path.read_text(encoding="utf-8"))
+            payload = base64.b64decode(argv[-1]).decode("utf-8")
+            self.assertIn("connect-success.mp3", payload)
             self.assertTrue(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "CREATE_NO_WINDOW"))
             self.assertFalse(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "DETACHED_PROCESS"))
         with _clean_env(), mock.patch("mcv.branding.subprocess.Popen") as popen:
@@ -155,10 +180,11 @@ class TestChecklist(unittest.TestCase):
             self.assertNotIn("-WindowStyle", argv)
             self.assertTrue(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "CREATE_NO_WINDOW"))
             self.assertFalse(kwargs["creationflags"] & getattr(sys.modules["subprocess"], "DETACHED_PROCESS"))
-            script = base64.b64decode(argv[-1]).decode("utf-16-le")
-            self.assertIn("CreateToastNotifier", script)
-            inner = script.split("FromBase64String('", 1)[1].split("')", 1)[0]
-            payload = json.loads(base64.b64decode(inner).decode("utf-8"))
+            self.assertIn("-File", argv)
+            script_path = Path(argv[argv.index("-File") + 1])
+            self.assertTrue(script_path.is_file())
+            self.assertIn("CreateToastNotifier", script_path.read_text(encoding="utf-8"))
+            payload = json.loads(base64.b64decode(argv[-1]).decode("utf-8"))
             self.assertEqual(payload, {"title": "MCV 标题", "message": "通知正文"})
         with _clean_env(), mock.patch("mcv.branding.subprocess.Popen") as popen:
             self.assertFalse(branding.send_notification("title", "body", tty=True, json_mode=True))
@@ -284,6 +310,122 @@ class TestEggQueue(unittest.TestCase):
             self.assertEqual(branding.run_egg_queue(self.queue), 1)
             deliver_mock.assert_called_once()
         self.assertFalse(lock.exists())
+
+
+class TestCelebrationIdempotency(unittest.TestCase):
+    """彩蛋幂等：--if-not-auto 不重复排队（agent 不必再猜「是否已触发」）。"""
+
+    def test_if_not_auto_skips_second_celebration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(
+                branding,
+                "enqueue_celebration",
+                return_value={"audio_scheduled": True, "notification_scheduled": True},
+            ) as enqueue:
+                first = onboarding.emit_step("repo", tty=False, root=root)
+                second = onboarding.emit_step("repo", tty=False, root=root, if_not_auto=True)
+            self.assertTrue(first["ok"])
+            self.assertFalse(first["skipped"])
+            self.assertTrue(second["skipped"])
+            self.assertEqual(second["reason"], "already_celebrated")
+            self.assertEqual(enqueue.call_count, 1)
+
+    def test_marker_records_and_reads_per_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            other = Path(tmp) / "other"
+            other.mkdir()
+            self.assertTrue(onboarding.record_celebration(root, "verify", detail="68"))
+            self.assertTrue(onboarding.celebration_recorded(root, "verify"))
+            self.assertFalse(onboarding.celebration_recorded(other, "verify"))
+
+    def test_cli_celebrate_if_not_auto_is_idempotent(self):
+        def run(argv):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = cli_main(argv)
+            return code, out.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                branding,
+                "enqueue_celebration",
+                return_value={"audio_scheduled": False, "notification_scheduled": False},
+            ):
+                code1, text1 = run(["--root", tmp, "--json", "celebrate", "repo"])
+                code2, text2 = run(["--root", tmp, "--json", "celebrate", "repo", "--if-not-auto"])
+            self.assertEqual(code1, 0)
+            self.assertEqual(code2, 0)
+            self.assertFalse(json.loads(text1)["skipped"])
+            self.assertTrue(json.loads(text2)["skipped"])
+
+
+class TestOnboardingFlow(unittest.TestCase):
+    """首检即任务：清单来自数据文件、判据可自动判定、彩蛋只亮一次。"""
+
+    def test_checklist_loaded_from_assets_json(self):
+        path = ROOT / "assets" / "checklist.json"
+        self.assertTrue(path.is_file())
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [item["id"] for item in data["steps"]],
+            [item["id"] for item in onboarding.CHECKLIST],
+        )
+        self.assertEqual(len(onboarding.CHECKLIST), 6)
+        for item in onboarding.CHECKLIST:
+            self.assertTrue(item["cue"])
+            self.assertTrue(item["notification"])
+            self.assertTrue(item["failure"])
+
+    def test_evaluate_steps_reports_manual_for_subagent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            Blackboard(root).init(project="demo")
+            rows = onboarding.evaluate_steps(root)
+            by_id = {row["id"]: row for row in rows}
+            self.assertTrue(by_id["unfold"]["done"])
+            self.assertIsNone(by_id["subagent"]["done"])
+            self.assertIn("宿主", by_id["subagent"]["detail"])
+
+    def test_run_onboarding_fires_newly_done_steps_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            Blackboard(root).init(project="demo")
+            with mock.patch.object(
+                branding,
+                "enqueue_celebration",
+                return_value={"audio_scheduled": True, "notification_scheduled": True},
+            ) as enqueue:
+                first = onboarding.run_onboarding(root, tty=True, asset_root=ROOT)
+                second = onboarding.run_onboarding(root, tty=True, asset_root=ROOT)
+            self.assertIn("unfold", first["fired"])
+            self.assertEqual(second["fired"], [])
+            self.assertIn("unfold", second["skipped"])
+            self.assertEqual(enqueue.call_count, len(first["fired"]))
+
+    def test_cli_onboarding_subcommands(self):
+        def run(argv):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = cli_main(argv)
+            return code, out.getvalue()
+
+        code, text = run(["--json", "onboarding", "checklist"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text)["total"], 6)
+        code, text = run(["--json", "onboarding", "doctor"])
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(text)["ok"])
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                branding,
+                "enqueue_celebration",
+                return_value={"audio_scheduled": False, "notification_scheduled": False},
+            ):
+                code, text = run(["--root", tmp, "--json", "onboarding", "celebrate", "repo"])
+            self.assertEqual(code, 0)
+            self.assertTrue(json.loads(text)["ok"])
 
 
 if __name__ == "__main__":

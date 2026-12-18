@@ -1,9 +1,11 @@
-# MCV dsh bundle: exposes `mcv` (new default) and `moss` (compatibility alias).
-# projectDir 留空时取插件所在仓库根目录；仓库移动后无需改这里。
+# MCV dsh bundle（可选件）：只暴露一个工具 `mcv`；旧的 `moss` 别名已彻底移除。
+# codeRoot：python -m mcv 可导入的位置（留空 = 向上找含 mcv/__main__.py 的目录）。
+# projectDir：工作区 / 黑板所在（留空 = 向上找 .mcv-root 标记目录）。
 - insert:
-    - id: moss-lite
-      name: '@local/moss-lite'
+    - id: mcv
+      name: '@local/mcv'
       config:
+        codeRoot: ''
         projectDir: ''
         python: 'python'
         timeoutMs: 600000

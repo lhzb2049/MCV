@@ -1,31 +1,66 @@
 /**
  * MCV —— dsh Host 插件，把 MCV 薄层暴露为原生工具。
  *
- * - 新默认工具：`mcv`（TaskContract / 确定性门禁 / 黑板 / 证据 / Handoff / 检索 / AT Field）
- * - 兼容别名：`moss`（与 `mcv` 同一 schema / 实现；旧 MOSS-Lite 重型引擎已移除）
+ * - 唯一工具：`mcv`（TaskContract / 确定性门禁 / 黑板 / 证据 / Handoff / 检索 / AT Field）
+ * - 旧的 `moss` 别名与 MOSS-Lite 引擎已彻底移除，不再保留兼容入口
  * - 不引入任何第三方依赖；只 spawn `python -m mcv --json --root <projectDir> ...`
+ * - 代码根（mcv 包所在，spawn 的 cwd）与数据根（工作区，黑板所在）显式分离：
+ *   codeRoot 向上找含 mcv/__main__.py 的目录，projectDir 向上找 .mcv-root 标记。
  * - 宿主负责 approval / 沙箱；本插件不执行高危动作，也不伪造审批。
  */
 import { spawn } from 'node:child_process'
-import { dirname, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const name = 'moss-lite'
+export const name = 'mcv'
 export const inject = ['tools']
 
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
-const DEFAULT_PROJECT_DIR = resolve(PLUGIN_DIR, '..')
 const DEFAULTS = {
   projectDir: '',
+  codeRoot: '',
   python: '',
   timeoutMs: 600000,
 }
 
+/** 从 start 向上找包含 mcv/__main__.py 的目录：代码根（python -m mcv 可导入的位置）。 */
+function findCodeRoot(start) {
+  let dir = resolve(start)
+  for (;;) {
+    if (existsSync(join(dir, 'mcv', '__main__.py'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) return ''
+    dir = parent
+  }
+}
+
+/** 从 start 向上找 .mcv-root 标记：数据根（工作区，黑板所在）。 */
+function findMarkerRoot(start) {
+  let dir = resolve(start)
+  for (;;) {
+    if (existsSync(join(dir, '.mcv-root'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) return ''
+    dir = parent
+  }
+}
+
 function resolveConfig(config) {
   const merged = { ...DEFAULTS, ...(config || {}) }
+  const pluginParent = resolve(PLUGIN_DIR, '..')
+  // 代码根：mcv 包所在目录（spawn 的 cwd），可用 codeRoot / MCV_CODE_ROOT 覆盖。
+  const codeRoot = merged.codeRoot
+    ? resolve(String(merged.codeRoot))
+    : (findCodeRoot(process.env.MCV_CODE_ROOT || pluginParent) || pluginParent)
+  // 数据根：工作区（黑板所在），优先显式 projectDir，其次最近的 .mcv-root 标记。
+  const projectDir = merged.projectDir
+    ? resolve(String(merged.projectDir))
+    : (findMarkerRoot(codeRoot) || codeRoot)
   return {
     ...merged,
-    projectDir: merged.projectDir ? resolve(String(merged.projectDir)) : DEFAULT_PROJECT_DIR,
+    codeRoot,
+    projectDir,
     python: String(merged.python || process.env.MCV_PYTHON || process.env.MOSS_PYTHON || 'python'),
   }
 }
@@ -34,7 +69,7 @@ function resolveConfig(config) {
 function runMcvModule(cfg, args, exec, timeoutMs) {
   return new Promise((resolvePromise) => {
     const child = spawn(cfg.python, ['-u', '-m', 'mcv', ...args], {
-      cwd: cfg.projectDir,
+      cwd: cfg.codeRoot,
       env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -138,6 +173,7 @@ function buildMcvArgv(cfg, args) {
       add('--trigger-explicit', args?.trigger_explicit)
       add('--constraints', args?.constraints)
       add('--risk-notes', args?.risk_notes)
+      add('--context-refs', list(args?.context_refs).join(','))
       if (args?.allow_external === true) out.push('--allow-external')
       add('--allowed-sources', list(args?.allowed_sources).join(','))
       if (args?.require_citations === false) out.push('--no-require-citations')
@@ -247,6 +283,7 @@ function mcvTool(cfg) {
         retry_limit: { type: 'integer', description: 'new_task: retry limit before automatic handoff.' },
         trigger_explicit: { type: 'string', description: 'Explicit trigger for GUI/CUA/external search. Required when allow_external=true.' },
         constraints: { type: 'string', description: 'new_task: formal constraints.' },
+    context_refs: { type: 'string', description: 'new_task: optional keywords fed into retrieval (context_refs).' },
         risk_notes: { type: 'string', description: 'new_task: high-risk notes; host approval still applies.' },
         allow_external: { type: 'boolean', description: 'Explicitly allow external retrieval or set TaskContract.retrieval.allow_external.' },
         allowed_sources: { type: 'string', description: 'Comma-separated allowed external sources: docs, web, github, ...' },
@@ -321,31 +358,7 @@ function mcvTool(cfg) {
   }
 }
 
-/** `moss` 是 `mcv` 的兼容别名：同一 schema / 同一执行；不是旧引擎。 */
-function aliasTool(cfg, tool) {
-  return {
-    name: 'moss',
-    description:
-      'Compatibility alias for the mcv tool (legacy MOSS-Lite engine has been removed). '
-      + 'Identical schema and behavior: use action=status|new_task|gate|promote_fact|handoff|retrieve|check_scope.',
-    parameters: tool.parameters,
-    output: tool.output,
-    execute(args, exec) {
-      if (args && args.action === undefined && (args.task !== undefined || args.provider !== undefined || args.hitl !== undefined)) {
-        return Promise.resolve({
-          ok: false,
-          summary: '旧 moss 参数（task/provider/hitl…）已随旧引擎移除；请用 action=status|new_task|gate|promote_fact|handoff|retrieve|check_scope。',
-          error: 'legacy_api_removed',
-        })
-      }
-      return tool.execute(args, exec)
-    },
-  }
-}
-
 export function apply(ctx, config) {
   const cfg = resolveConfig(config)
-  const mcv = mcvTool(cfg)
-  ctx.tools.register(mcv)
-  ctx.tools.register(aliasTool(cfg, mcv))
+  ctx.tools.register(mcvTool(cfg))
 }

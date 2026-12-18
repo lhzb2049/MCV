@@ -1,9 +1,9 @@
 {
-  "name": "@local/moss-lite",
-  "version": "0.2.0",
+  "name": "@local/mcv",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "MCV (Misaka-CentralDogma-Vehicle) native dsh tools: mcv + moss compatibility alias",
+  "description": "MCV (Misaka-CentralDogma-Vehicle) native dsh tool: mcv (optional bundle)",
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",

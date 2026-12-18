@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "MCV（合同 · 门禁 · 黑板 · 检索）",
-    "description": "mcv 工具：TaskContract、确定性门禁、极简黑板、证据事实、Handoff、分层检索；moss 为同一实现的兼容别名。",
+    "description": "mcv 工具：TaskContract、确定性门禁、极简黑板、证据事实、Handoff、分层检索。宿主非 DSH 时本插件可整个不装。",
     "detail": "README.md"
   }
 }

@@ -28,7 +28,7 @@
 - 拒绝必须带理由 / 选项，回写 lessons / 失败模式 / 偏好库。
 - 建议设每日关键审批上限；超限触发合并 / 降噪，不轰炸人类。
 - **硬边界**：模型只能 `ask` / `deny`，不能自选 `approve`；非 TTY / 无审批服务 fail-closed；审批与执行由宿主原生 approval 负责，MCV 层不执行外发 / 删除类动作，也没有自批通道。
-- **当前实现**：高危审批走宿主；每日审批上限与偏好库统计未自动化。旧 MOSS-Lite 的 `moss_human` 等工具已随旧引擎移除。
+- **当前实现**：高危审批走宿主；每日审批上限与偏好库统计未自动化。旧 MOSS-Lite 的 `moss_human` 等工具已随旧引擎移除。CR 为**可选**制度：仓库不提供 CR 模板与状态机，需要时由人类自建（见上）。
 
 ## 4. 品味与暗知识
 
@@ -45,7 +45,7 @@ python -m mcv --json --root . handoff              # 列出待人类裁决的交
 python -m mcv --json --root . handoff --task T-001 --reason ambiguous --ask "选 A 还是 B？" --option A --option B
 ```
 
-Windows 可把 `python -m mcv` 换成 `mcv.cmd` 或 `moss.cmd`（兼容别名）；POSIX 用 `bin/mcv` / `bin/moss`。所有命令输出 JSON（`--json` 还会关闭 TTY 彩蛋）。
+Windows 可把 `python -m mcv` 换成 `mcv.cmd`；POSIX 用 `bin/mcv`。所有命令输出 JSON（`--json` 还会关闭 TTY 彩蛋）。
 
 ## 6. 双向上发 / 隐私
 

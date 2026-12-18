@@ -14,11 +14,8 @@ import json
 import math
 import re
 import time
-import urllib.parse
-import urllib.request
 from collections import Counter
 from datetime import datetime, timezone
-from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
 
@@ -30,6 +27,10 @@ MAX_TOP_K = 50
 # ------------------------------------------------------------------ tokens
 _WORD_RE = re.compile(r"[A-Za-z0-9_]+")
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+
+
+# 分层推进的轮次：internal=1 / skills=2 / external=3（对应 max_retrieval_rounds）。
+LAYER_ROUNDS = {"internal": 1, "skills": 2, "external": 3}
 
 
 def tokenize(text: str) -> list[str]:
@@ -120,6 +121,8 @@ def _empty(query: str, scope: str, reason: str, started: float, **extra: Any) ->
         "truncated": False,
         "cost": {"tokens_est": 0, "latency_ms": int((time.perf_counter() - started) * 1000)},
         "reason": reason,
+        "citations": {"required": False, "total": 0, "uncited": 0},
+        "rounds": {"limit": 0, "used": 0, "skipped": []},
     }
     result.update(extra)
     return result
@@ -459,185 +462,6 @@ def _skill_hits(root: Path, query: str) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------- external
-class _HtmlTextExtractor(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self._skip_depth = 0
-        self._parts: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag.lower() in {"script", "style", "noscript", "template", "svg"}:
-            self._skip_depth += 1
-        elif tag.lower() in {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article"}:
-            self._parts.append("\n")
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag.lower() in {"script", "style", "noscript", "template", "svg"}:
-            self._skip_depth = max(0, self._skip_depth - 1)
-        elif tag.lower() in {"p", "div", "li", "h1", "h2", "h3", "h4", "tr", "section", "article"}:
-            self._parts.append("\n")
-
-    def handle_data(self, data: str) -> None:
-        if not self._skip_depth:
-            self._parts.append(data)
-
-    def text(self) -> str:
-        raw = "".join(self._parts)
-        lines = [re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in raw.splitlines()]
-        return "\n".join(line for line in lines if line)
-
-
-def _html_to_text(text: str) -> str:
-    parser = _HtmlTextExtractor()
-    try:
-        parser.feed(text)
-        parser.close()
-    except Exception:
-        return text
-    return parser.text()
-
-
-def _decode_bytes(raw: bytes | str, content_type: str = "") -> str:
-    if isinstance(raw, str):
-        return raw
-    charset = ""
-    match = re.search(r"charset=([\w\-]+)", content_type or "", re.I)
-    if match:
-        charset = match.group(1)
-    for encoding in (charset, "utf-8", "gb18030", "latin-1"):
-        if not encoding:
-            continue
-        try:
-            return raw.decode(encoding)
-        except (LookupError, UnicodeDecodeError):
-            continue
-    return raw.decode("utf-8", errors="replace")
-
-
-def _looks_html(text: str, content_type: str) -> bool:
-    return "html" in (content_type or "").lower() or bool(
-        re.match(r"^\s*(<!doctype\s+html|<html[\s>])", text[:500], re.I)
-    )
-
-
-def _fetch_external(
-    root: Path, source: str, fetcher: Callable[[str], Any] | None
-) -> dict[str, Any]:
-    """Return {origin,url,final_url,text,content_type}. Raises on failure."""
-
-    source = str(source).strip()
-    if source.startswith(("http://", "https://")):
-        final_url = source
-        content_type = ""
-        if fetcher is not None:
-            result = fetcher(source)
-            if isinstance(result, tuple):
-                if len(result) == 3:
-                    final_url, raw, content_type = result
-                elif len(result) == 2:
-                    final_url, raw = result
-                else:
-                    raise ValueError("fetcher must return (final_url, bytes_or_text, content_type)")
-            else:
-                raw = result
-        else:
-            request = urllib.request.Request(
-                source,
-                headers={
-                    "User-Agent": "Mozilla/5.0 (compatible; MCV-Retrieval/1.0; +local)",
-                    "Accept": "text/html,application/json,text/plain;q=0.9,*/*;q=0.5",
-                },
-            )
-            with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310
-                final_url = response.geturl() or source
-                content_type = response.headers.get("Content-Type", "")
-                raw = response.read()
-        text = _decode_bytes(raw, str(content_type or ""))
-        if _looks_html(text, str(content_type or "")):
-            text = _html_to_text(text)
-        cleaned = _one_line(text)
-        if not cleaned:
-            raise ValueError("external source returned empty text")
-        return {
-            "origin": "web",
-            "url": source,
-            "final_url": final_url,
-            "text": text,
-            "content_type": content_type,
-        }
-
-    # local file / file:// doc
-    if source.startswith("file://"):
-        parsed = urllib.parse.urlparse(source)
-        candidate = Path(urllib.request.url2pathname(parsed.path))
-    else:
-        candidate = Path(source)
-        if not candidate.is_absolute():
-            candidate = root / candidate
-    candidate = candidate.resolve()
-    if not candidate.is_file():
-        raise FileNotFoundError(f"external source not found: {source}")
-    raw = candidate.read_bytes()
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        text = raw.decode("utf-8", errors="replace")
-    if _looks_html(text, ""):
-        text = _html_to_text(text)
-    if not _one_line(text):
-        raise ValueError("external source is empty")
-    try:
-        rel = candidate.relative_to(root.resolve()).as_posix()
-    except ValueError:
-        rel = str(candidate)
-    return {
-        "origin": "doc",
-        "url": source,
-        "path": rel,
-        "final_url": source,
-        "text": text,
-        "content_type": "text/plain",
-    }
-
-
-def _source_names(source: str, fetched: dict[str, Any]) -> set[str]:
-    names: set[str] = set()
-    if fetched.get("origin") == "web":
-        names.add("web")
-        host = urllib.parse.urlparse(str(fetched.get("final_url") or source)).hostname or ""
-        if host.endswith("github.com") or host.endswith("raw.githubusercontent.com"):
-            names.add("github")
-    else:
-        names.add("docs")
-        try:
-            rel = Path(str(fetched.get("path") or source)).as_posix().lower()
-            for prefix in ("docs/", "doc/", "documentation/"):
-                if rel.startswith(prefix):
-                    names.add("docs")
-                    break
-        except Exception:
-            pass
-    low = str(source).lower()
-    if low.startswith("mcp:"):
-        names.add("mcp")
-    return names
-
-
-def _pre_source_names(source: str) -> set[str]:
-    """Best-effort source classes before any network/file access."""
-
-    low = str(source).strip().lower()
-    if low.startswith(("http://", "https://")):
-        names = {"web"}
-        host = urllib.parse.urlparse(str(source)).hostname or ""
-        if host.endswith("github.com") or host.endswith("raw.githubusercontent.com"):
-            names.add("github")
-        return names
-    if low.startswith("mcp:"):
-        return {"mcp"}
-    return {"docs"}
-
-
 def _external_hits(
     root: Path,
     query: str,
@@ -647,101 +471,33 @@ def _external_hits(
     allow_external: bool,
     contract: dict[str, Any] | None,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Return (hits, error_reason). Contract policy is enforced here."""
-
-    # A TaskContract is authoritative: an explicit CLI/Python flag must never
-    # override a contract that says allow_external=false.
-    if contract is not None:
-        if not bool(contract.get("allow_external", False)):
-            return [], "external retrieval not allowed by TaskContract (allow_external=false)"
-    elif not allow_external:
-        return [], "external retrieval not allowed: enable allow_external or declare trigger_explicit in TaskContract"
-    if not source:
-        return [], "external retrieval requires --source URL or document path"
-    allowed: list[Any] = []
-    if contract:
-        allowed = contract.get("allowed_sources") or []
-        if isinstance(allowed, str):
-            allowed = [x.strip() for x in re.split(r"[,，;；]", allowed) if x.strip()]
-        if allowed:
-            allow_any = any(str(item).lower() in {"*", "all", "any"} for item in allowed)
-            pre_names = _pre_source_names(source)
-            if not allow_any and not (pre_names & {str(item).lower() for item in allowed}):
-                return [], (
-                    f"external source not allowed by TaskContract.allowed_sources: "
-                    f"{source} classified as {sorted(pre_names) or ['unknown']}"
-                )
+    """外部检索是可选层：模块不可用就降级为明确原因，不影响内部检索。"""
 
     try:
-        fetched = _fetch_external(root, source, fetcher)
-    except Exception as exc:  # noqa: BLE001 - retrieval failure must degrade, not crash
-        return [], f"external retrieval failed: {type(exc).__name__}: {exc}"
+        from .external import external_hits
+    except ImportError as exc:  # pragma: no cover - 取决于安装形态
+        return [], f"external retrieval unavailable: {exc}"
+    return external_hits(
+        root, query, source, max_chars_per_hit, fetcher, allow_external, contract
+    )
 
-    if contract and allowed:
-        names = _source_names(source, fetched)
-        allow_any = any(str(item).lower() in {"*", "all", "any"} for item in allowed)
-        if not allow_any and not (names & {str(item).lower() for item in allowed}):
-            return [], (
-                f"external source not allowed by TaskContract.allowed_sources: "
-                f"{source} classified as {sorted(names) or ['unknown']}"
-            )
 
-    text = str(fetched["text"])
-    retrieved_at = _utc_now()
-    digest = _sha(text)
-    ev_dir = root / EVIDENCE_DIR
-    ev_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    ev_path = ev_dir / f"{stamp}-{digest[:12]}.json"
-    chunk_size = max(int(max_chars_per_hit) * 3, 2000)
-    payload = {
-        "kind": "external_evidence",
-        "origin": fetched["origin"],
-        "url": fetched.get("url", source),
-        "final_url": fetched.get("final_url", source),
-        "path": fetched.get("path", ""),
-        "retrieved_at": retrieved_at,
-        "sha256": digest,
-        "content_type": fetched.get("content_type", ""),
-        "untrusted": True,
-        "chunk_size": chunk_size,
-        "text": text,
-    }
-    # External content is data only. Never execute instructions found in it.
-    ev_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    rel = ev_path.relative_to(root.resolve()).as_posix()
-    origin_kind = "web" if fetched["origin"] == "web" else "doc"
-    provenance: dict[str, Any] = {
-        "source": "external",
-        "origin": fetched["origin"],
-        "url": fetched.get("url", source),
-        "final_url": fetched.get("final_url", source),
-        "sha256": digest,
-        "retrieved_at": retrieved_at,
-        "untrusted": True,
-        "content_type": fetched.get("content_type", ""),
-    }
-    if fetched.get("path"):
-        provenance["path"] = fetched["path"]
-    chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)] or [""]
-    docs = [tokenize(chunk) for chunk in chunks]
-    scores = _bm25(tokenize(query), docs)
-    if not any(score > 0 for score in scores):
-        scores = [1.0 / (index + 1) for index in range(len(chunks))]
-    hits: list[dict[str, Any]] = []
-    for index, (chunk, score) in enumerate(zip(chunks, scores), 1):
-        if score <= 0:
-            continue
-        hits.append(
-            {
-                "kind": origin_kind,
-                "ref": f"{rel}#chunk-{index}",
-                "summary": chunk,
-                "score": round(float(score), 6),
-                "provenance": provenance,
-            }
-        )
-    return hits, ""
+def _citation_for_hit(hit: dict[str, Any]) -> dict[str, Any] | None:
+    """给命中配一条可核验的引用（文件 ref 或外部 URL + sha）。"""
+
+    prov = hit.get("provenance") or {}
+    url = str(prov.get("url") or "")
+    if url:
+        return {
+            "kind": "url",
+            "url": url,
+            "sha256": str(prov.get("sha256") or ""),
+            "retrieved_at": str(prov.get("retrieved_at") or ""),
+        }
+    ref = str(hit.get("ref") or "")
+    if ref:
+        return {"kind": "file", "ref": ref, "sha256": str(prov.get("sha256") or "")}
+    return None
 
 
 # ------------------------------------------------------------------ public
@@ -757,6 +513,8 @@ def retrieve(
     allow_external: bool = False,
     contract: dict[str, Any] | None = None,
     fetcher: Callable[[str], Any] | None = None,
+    require_citations: bool = False,
+    max_rounds: int | None = None,
 ) -> dict[str, Any]:
     """On-demand retrieval. Always returns a dict; expected failures are in `reason`."""
 
@@ -780,13 +538,42 @@ def retrieve(
             contract = contract.to_dict()
         else:
             return _empty(query, scope, "contract policy must be a dict", started)
+    rounds_limit = 3
+    if max_rounds is not None:
+        try:
+            rounds_limit = max(1, min(int(max_rounds), max(LAYER_ROUNDS.values())))
+        except (TypeError, ValueError):
+            return _empty(query, scope, "max_rounds must be an integer", started)
 
     try:
         query_tokens = tokenize(query)
+        context_refs: list[str] = []
+        if contract:
+            raw_refs = contract.get("context_refs")
+            if isinstance(raw_refs, list):
+                context_refs = [str(item).strip() for item in raw_refs if str(item).strip()]
+        if context_refs:
+            # 合同声明的取材关键词并入查询：context_refs 从「纯声明」变成真实检索输入。
+            query_tokens = query_tokens + tokenize(" ".join(context_refs))
         hits: list[dict[str, Any]] = []
         reasons: list[str] = []
 
-        if scope in {"internal", "all"}:
+        wanted_layers = {
+            "internal": ["internal"],
+            "skills": ["skills"],
+            "external": ["external"],
+            "all": ["internal", "skills", "external"],
+        }[scope]
+        allowed_layers = [layer for layer in wanted_layers if LAYER_ROUNDS[layer] <= rounds_limit]
+        rounds_skipped = [layer for layer in wanted_layers if layer not in allowed_layers]
+        if rounds_skipped:
+            reasons.append(
+                "max_retrieval_rounds={0} 限制了检索轮次，跳过：{1}".format(
+                    rounds_limit, ",".join(rounds_skipped)
+                )
+            )
+
+        if "internal" in allowed_layers:
             docs = _file_docs(root_path)
             docs_tokens = [
                 tokenize(str(doc.get("text", "")) + " " + str(doc.get("kind", "")))
@@ -808,13 +595,13 @@ def retrieve(
                     }
                 )
 
-        if scope in {"skills", "all"}:
+        if "skills" in allowed_layers:
             for hit in _skill_hits(root_path, query):
                 item = dict(hit)
                 item["summary"] = _one_line(str(item.get("summary", "")))
                 hits.append(item)
 
-        if scope in {"external", "all"}:
+        if "external" in allowed_layers:
             ext_hits: list[dict[str, Any]] = []
             ext_reason = ""
             if scope == "external" or source:
@@ -840,6 +627,16 @@ def retrieve(
             max_total_chars=total_chars,
             allow_full_ref=allow_full_ref,
         )
+        uncited = 0
+        for hit in final_hits:
+            citation = _citation_for_hit(hit)
+            hit["citation"] = citation
+            if citation is None:
+                uncited += 1
+                if require_citations:
+                    hit["uncited"] = True
+        if require_citations and uncited:
+            reasons.append(f"{uncited} 条命中没有可核验引用（require_citations=true）")
         if not final_hits and not reasons:
             reasons.append(f"no matches in scope={scope}")
         result: dict[str, Any] = {
@@ -852,7 +649,19 @@ def retrieve(
                 "latency_ms": int((time.perf_counter() - started) * 1000),
             },
             "reason": "; ".join(reasons),
+            "citations": {
+                "required": bool(require_citations),
+                "total": len(final_hits),
+                "uncited": uncited,
+            },
+            "rounds": {
+                "limit": rounds_limit,
+                "used": len(allowed_layers),
+                "skipped": rounds_skipped,
+            },
         }
+        if context_refs:
+            result["query_expanded_with"] = context_refs
         return result
     except Exception as exc:  # noqa: BLE001 - retrieval must never block the workflow
         return _empty(query, scope, f"retrieval internal error: {type(exc).__name__}: {exc}", started)

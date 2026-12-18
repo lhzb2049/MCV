@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -15,12 +16,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import claims, rooting
+from .locking import board_lock
 from .contracts import (
     TASK_ID_RE,
     ContractError,
     TaskContract,
     contract_path,
     load_contract,
+    load_task_contract,
     save_contract,
 )
 
@@ -59,7 +63,6 @@ HANDOFF_REASONS = {"retry_exceeded", "ambiguous", "high_risk"}
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SEED_COPY = (
     "contracts/TEMPLATE.md",
-    "contracts/CR-TEMPLATE.md",
     "handoff/TEMPLATE.json",
     "toolbox/INDEX.md",
 )
@@ -113,6 +116,20 @@ def _check_task_id(task_id: str) -> str:
 
 def _truthy(value: Any) -> bool:
     return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
+def _locked_method(func):
+    """把「黑板单写者」从约定变成机制：写路径持排他锁。
+
+    同一线程可重入（内部调用不会死锁）；拿不到锁则 fail-closed 抛 LockBusy。
+    """
+
+    @functools.wraps(func)
+    def wrapper(self, *args, **kwargs):
+        with board_lock(self.root):
+            return func(self, *args, **kwargs)
+
+    return wrapper
 
 
 class Blackboard:
@@ -170,6 +187,7 @@ class Blackboard:
             self.root / "toolbox",
             self.root / "moss",
             self.root / "evidence",
+            self.root / "memory",
         ):
             if not folder.exists():
                 folder.mkdir(parents=True, exist_ok=True)
@@ -186,7 +204,7 @@ class Blackboard:
             lessons.write_text("", encoding="utf-8")
             created.append("lessons.jsonl")
 
-        # 复制基础模板（契约 / CR / handoff 格式 / toolbox 说明）。若包被单独分发导致
+        # 复制基础模板（契约 / handoff 格式 / toolbox 说明）。若包被单独分发导致
         # 仓库模板不可用，则使用内置最小后备文本。
         for rel in _SEED_COPY:
             target = self.root / rel
@@ -218,13 +236,19 @@ class Blackboard:
                 "- `handoff/`: 超限 / 歧义 / 高危时的人工交接包（`TEMPLATE.json`）\n"
                 "- `lessons.jsonl`: 成功 SOP / 失败反例（一行一条）\n"
                 "- `toolbox/INDEX.md`: 稳定尺规索引（摘要 + `full_ref` 全文）\n\n"
-                "## 下一步（从 MCV 基础仓库运行命令，`--root` 指向本目录）\n\n"
-                "1. `python -m mcv --json --root <本目录> new-task ...` 创建合同与任务黑板\n"
-                "2. 工蜂在 write_scope 内工作，然后 `python -m mcv --json --root <本目录> gate --task T-XXX`\n"
+                "## 下一步（在本目录直接用 `mcv.cmd` / `bin/mcv`；代码根已钉在启动器里）\n\n"
+                "1. `mcv.cmd --json new-task ...` 创建合同与任务黑板\n"
+                "2. 工蜂在 write_scope 内工作，然后 `mcv.cmd --json gate --task T-XXX`\n"
                 "3. 绿门禁后 `promote-fact`；交付前 `check-scope`；按需 `retrieve` / `handoff`\n",
                 encoding="utf-8",
             )
             created.append("moss/INDEX.md")
+
+        # 根标记 + 工作区内启动器：让「在工作区里直接跑 mcv」不依赖 cwd 恰好是代码根。
+        if rooting.read_marker(self.root) is None:
+            rooting.write_marker(self.root, project=project or self.root.name)
+            created.append(rooting.ROOT_MARKER_NAME)
+        created.extend(rooting.write_launchers(self.root))
         return {"ok": True, "root": str(self.root), "created": created}
 
     def default_state(self, project: str = "", goal: str = "") -> dict[str, Any]:
@@ -256,6 +280,7 @@ class Blackboard:
                 state[key] = value
         return state
 
+    @_locked_method
     def write_state(self, state: dict[str, Any]) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         lines = [STATE_TITLE, ""]
@@ -272,6 +297,7 @@ class Blackboard:
         tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
         os.replace(tmp, self.state_path)
 
+    @_locked_method
     def _update_state(self, **updates: Any) -> dict[str, Any]:
         state = self.read_state()
         state.update(updates)
@@ -317,6 +343,7 @@ class Blackboard:
         return tasks
 
     # ---------------------------------------------------------- contract/task
+    @_locked_method
     def create_task(self, contract: TaskContract, *, project: str | None = None) -> dict[str, Any]:
         contract.validate()
         self.ensure_dirs()
@@ -394,6 +421,7 @@ class Blackboard:
         return data, rel
 
     # ------------------------------------------------------------------ gate
+    @_locked_method
     def apply_gate(self, task_id: str, evidence_path: str | Path) -> dict[str, Any]:
         """把一次门禁结果写回黑板；红且超 retry_limit 时自动生成 Handoff。"""
 
@@ -545,6 +573,7 @@ class Blackboard:
         task["handoff_note"] = payload["ask"]
         return task["handoff"], payload
 
+    @_locked_method
     def create_handoff(
         self,
         task_id: str,
@@ -595,6 +624,7 @@ class Blackboard:
         return {"ok": True, "handoff": path.relative_to(self.root).as_posix(), "data": data}
 
     # ----------------------------------------------------------------- facts
+    @_locked_method
     def promote_fact(
         self, task_id: str, fact: str, evidence_path: str | Path, gate_exit: int = 0
     ) -> dict[str, Any]:
@@ -613,12 +643,33 @@ class Blackboard:
             raise FactRejected("只有 passed=true 且 exit_code=0 的门禁证据才能提升为事实")
         if gate_exit_int != 0 or evidence.get("exit_code") != gate_exit_int:
             raise FactRejected("gate_exit 与证据不一致（必须为 0）")
+        # 引用真实性：合同要求引用时，事实里点名的路径必须真的存在（防伪造引用）。
+        citations: dict[str, Any] = {"cited": [], "missing": [], "urls": [], "ok": True}
+        contract: TaskContract | None = None
+        try:
+            contract = load_task_contract(self.root, task_id)
+        except (ContractError, OSError):
+            contract = None
+        if contract is not None and contract.retrieval.require_citations:
+            citations = claims.check_citations(self.root, fact_text)
+            if citations["missing"]:
+                raise FactRejected(
+                    "事实里引用的路径不存在：{0}（require_citations=true 时引用必须真实）".format(
+                        ", ".join(citations["missing"])
+                    )
+                )
         entry = {
             "task_id": task_id,
             "fact": fact_text,
             "evidence": rel,
             "gate_exit": 0,
             "ts": now_iso(),
+            "citations": {
+                "cited": [
+                    str(item.get("path") or item.get("url") or "") for item in citations["cited"]
+                ],
+                "missing": list(citations["missing"]),
+            },
         }
         self.facts_path.parent.mkdir(parents=True, exist_ok=True)
         needs_newline = False

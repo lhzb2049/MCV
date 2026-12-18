@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import claims
 from .contracts import TaskContract
 from .gate import _unique_evidence_path
 
@@ -23,6 +24,15 @@ SYSTEM_PREFIXES = (
     "handoff/",
     "mcv/retrieval/evidence_store/",
     "mcv/retrieval/cache/",
+)
+
+# 根标记与工作区启动器属于 MCV 自身骨架，不是任务产物（AT Field 不应误判越界）。
+SYSTEM_FILES = (
+    ".mcv-root",
+    "mcv.cmd",
+    "moss.cmd",
+    "bin/mcv",
+    "bin/moss",
 )
 
 
@@ -58,6 +68,8 @@ def is_system_path(rel_path: str, task_id: str) -> bool:
     rel = _norm(rel_path)
     if any(rel.startswith(prefix) for prefix in SYSTEM_PREFIXES):
         return True
+    if rel in SYSTEM_FILES:
+        return True
     return rel == f"contracts/{task_id}.md"
 
 
@@ -80,7 +92,8 @@ def git_changed_paths(root: str | Path) -> list[str]:
         errors="replace",
     )
     if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or "git status 失败").strip()[-500:])
+        detail = (proc.stderr or "git status 失败").strip()[-500:]
+        raise RuntimeError("git status 失败：{0}".format(detail))
     paths: list[str] = []
     for line in proc.stdout.splitlines():
         if len(line) < 4:
@@ -127,13 +140,18 @@ def check_scope(
             return {
                 "ok": False,
                 "error": "scope_check_unavailable",
-                "reason": f"无法获取 git 变更列表：{exc}",
+                "reason": (
+                    f"无法获取 git 变更列表：{exc}；"
+                    "当前 root 可能不是 git 仓库：用 --path 显式指定路径，或先 git init"
+                ),
                 "task_id": task_id,
                 "checked": 0,
                 "skipped_system": [],
                 "violations": [],
                 "evidence": "",
                 "allowed_scope": list(contract.write_scope),
+                "read_scope_missing": [],
+                "risk_hints": claims.risk_hints(contract),
             }
     else:
         candidates = [str(p) for p in paths]
@@ -162,6 +180,8 @@ def check_scope(
         "violations": violations,
         "evidence": "",
         "allowed_scope": list(contract.write_scope),
+        "read_scope_missing": claims.check_read_scope(root_path, list(contract.read_scope))["missing"],
+        "risk_hints": claims.risk_hints(contract),
     }
     if violations and write_evidence:
         ev_dir = root_path / "evidence"

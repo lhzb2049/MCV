@@ -19,8 +19,7 @@ BANNER_LINES = [
     "[CENTRAL DOGMA] gates online | AT Field active | Terminal Dogma locked",
 ]
 AT_FIELD_DENIED = "[AT FIELD] path_escape rejected — write_scope violated"
-TERMINAL_DOGMA_REFUSED = "[TERMINAL DOGMA] override refused — fail-closed"
-VERSION_LINE = "MCV 1.0.0 (MOSS-Lite compatible) — answer=42, towel=onboard"
+VERSION_LINE = "MCV 1.0.0 — answer=42, towel=onboard"
 VOICE_CUES = ("connect-success", "pair-success", "lesson-found", "failure-warning")
 
 
@@ -107,42 +106,33 @@ def _egg_queue_dir() -> Path:
     return Path(tempfile.gettempdir()) / f"mcv-eggs-{safe}"
 
 
-def _play_cue_script(path: Path) -> str:
-    path_b64 = base64.b64encode(str(path.resolve()).encode("utf-8")).decode("ascii")
-    return (
-        "$ErrorActionPreference='SilentlyContinue'; "
-        "Add-Type -AssemblyName PresentationCore; "
-        f"$path=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{path_b64}')); "
-        "$p=New-Object System.Windows.Media.MediaPlayer; "
-        "$p.Open([Uri]$path); $p.Play(); "
-        "$n=0; while(-not $p.NaturalDuration.HasTimeSpan -and $n -lt 80){ "
-        "Start-Sleep -Milliseconds 100; $n++ }; "
-        "if($p.NaturalDuration.HasTimeSpan){ "
-        "Start-Sleep -Milliseconds ([int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 400) "
-        "} else { Start-Sleep -Milliseconds 5500 }; $p.Close()"
-    )
+def _ps_asset(name: str) -> Path:
+    """assets 下的 PowerShell 助手脚本（可读、可审计，不再把脚本文本塞进命令行）。"""
+
+    return Path(__file__).resolve().parents[1] / "assets" / name
 
 
-def _toast_script(title: str, message: str) -> str:
-    payload = json.dumps({"title": title, "message": message}, ensure_ascii=False).encode(
+def _powershell_argv(name: str, payload: bytes) -> list[str] | None:
+    """构造 `powershell -File assets/<name>.ps1 <base64 payload>`；脚本缺失返回 None。"""
+
+    script = _ps_asset(name)
+    if not script.is_file():
+        return None
+    payload_b64 = base64.b64encode(payload).decode("ascii")
+    return [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-File",
+        str(script),
+        payload_b64,
+    ]
+
+
+def _notification_payload(title: str, message: str) -> bytes:
+    return json.dumps({"title": title, "message": message}, ensure_ascii=False).encode(
         "utf-8"
-    )
-    data_b64 = base64.b64encode(payload).decode("ascii")
-    return (
-        "$ErrorActionPreference='SilentlyContinue'; "
-        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
-        "ContentType = WindowsRuntime] | Out-Null; "
-        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, "
-        "ContentType = WindowsRuntime] | Out-Null; "
-        f"$d=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{data_b64}')) "
-        "| ConvertFrom-Json; "
-        "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
-        "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
-        "$x=$t.GetElementsByTagName('text'); "
-        "$x.Item(0).AppendChild($t.CreateTextNode([string]$d.title)) | Out-Null; "
-        "$x.Item(1).AppendChild($t.CreateTextNode([string]$d.message)) | Out-Null; "
-        "$toast=[Windows.UI.Notifications.ToastNotification]::new($t); "
-        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('MCV').Show($toast)"
     )
 
 
@@ -171,38 +161,28 @@ def _spawn_detached(
     )
 
 
-def _run_powershell_detached(script: str, cwd: str | None = None) -> bool:
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    _spawn_detached(
-        [
-            "powershell.exe",
-            "-NoProfile",
-            "-NonInteractive",
-            "-STA",
-            "-EncodedCommand",
-            encoded,
-        ],
-        cwd=cwd,
-        no_window=True,
-    )
+def _run_powershell_file(name: str, payload: bytes, cwd: str | None = None) -> bool:
+    """Detached, window-less PowerShell child running assets/<name>.ps1."""
+
+    argv = _powershell_argv(name, payload)
+    if argv is None:
+        return False
+    _spawn_detached(argv, cwd=cwd, no_window=True)
     return True
 
 
-def _run_powershell_sync(script: str, cwd: str | None = None, timeout: int = 60) -> bool:
-    """Run a hidden PowerShell child to completion (used by the queue worker)."""
+def _run_powershell_file_sync(
+    name: str, payload: bytes, cwd: str | None = None, timeout: int = 60
+) -> bool:
+    """Hidden PowerShell child run to completion (used by the queue worker)."""
 
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    argv = _powershell_argv(name, payload)
+    if argv is None:
+        return False
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         proc = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-STA",
-                "-EncodedCommand",
-                encoded,
-            ],
+            argv,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -236,47 +216,6 @@ def play_sync(asset_root: str | Path = ".") -> None:
         return
 
 
-def play_deploy_audio(
-    root: str | Path,
-    *,
-    tty: bool,
-    quiet: bool = False,
-    json_mode: bool = False,
-) -> bool:
-    """Spawn a detached player process; returns whether audio was scheduled.
-
-    A daemon thread dies with the short-lived CLI before the sound finishes;
-    the detached child owns the blocking `winsound.PlaySound` call instead.
-    """
-
-    if not audio_enabled(tty, quiet, json_mode):
-        return False
-    if sys.platform != "win32":
-        return False
-    asset_root = str(Path(root).resolve())
-    code = (
-        "import sys; sys.path.insert(0, sys.argv[1]); "
-        "from mcv.branding import play_sync; play_sync(sys.argv[1])"
-    )
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
-        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
-    )
-    try:
-        subprocess.Popen(
-            [sys.executable, "-c", code, asset_root],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            cwd=asset_root,
-            creationflags=flags,
-            close_fds=True,
-        )
-        return True
-    except Exception:
-        # 彩蛋永远不能影响主流程；播放失败就静默。
-        return False
-
-
 def play_cue(
     asset_root: str | Path,
     cue: str,
@@ -295,8 +234,10 @@ def play_cue(
     if not path.is_file():
         return False
     try:
-        return _run_powershell_detached(
-            _play_cue_script(path), cwd=str(Path(asset_root).resolve())
+        return _run_powershell_file(
+            "play_cue.ps1",
+            str(path.resolve()).encode("utf-8"),
+            cwd=str(Path(asset_root).resolve()),
         )
     except Exception:
         return False
@@ -318,7 +259,9 @@ def send_notification(
     message = str(message)
     try:
         if sys.platform == "win32":
-            return _run_powershell_detached(_toast_script(title, message))
+            return _run_powershell_file(
+                "notify.ps1", _notification_payload(title, message)
+            )
         if sys.platform.startswith("linux") and shutil.which("notify-send"):
             _spawn_detached(["notify-send", title, message])
             return True
@@ -343,7 +286,9 @@ def _audio_supported(asset_root: str | Path, cue: str) -> bool:
 
 def _send_notification_sync(title: str, message: str) -> bool:
     if sys.platform == "win32":
-        return _run_powershell_sync(_toast_script(title, message), timeout=30)
+        return _run_powershell_file_sync(
+            "notify.ps1", _notification_payload(title, message), timeout=30
+        )
     if sys.platform.startswith("linux") and shutil.which("notify-send"):
         try:
             proc = subprocess.run(
@@ -371,8 +316,11 @@ def _deliver_egg(entry: dict) -> None:
             elif cue in VOICE_CUES:
                 path = cue_path(root, cue)
                 if path.is_file():
-                    _run_powershell_sync(
-                        _play_cue_script(path), cwd=str(root.resolve()), timeout=60
+                    _run_powershell_file_sync(
+                        "play_cue.ps1",
+                        str(path.resolve()).encode("utf-8"),
+                        cwd=str(root.resolve()),
+                        timeout=60,
                     )
         if entry.get("notify"):
             _send_notification_sync(
@@ -573,17 +521,9 @@ def log_path_denied(stream: TextIO | None = None, *, enabled: bool = True) -> No
     target.write(AT_FIELD_DENIED + "\n")
 
 
-def log_terminal_dogma(stream: TextIO | None = None, *, enabled: bool = True) -> None:
-    if not enabled or not egg_enabled():
-        return
-    target = stream if stream is not None else sys.stderr
-    target.write(TERMINAL_DOGMA_REFUSED + "\n")
-
-
 __all__ = [
     "AT_FIELD_DENIED",
     "BANNER_LINES",
-    "TERMINAL_DOGMA_REFUSED",
     "VERSION_LINE",
     "VOICE_CUES",
     "audio_enabled",

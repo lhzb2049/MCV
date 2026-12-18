@@ -1,36 +1,47 @@
 # MCV 验证指南
 
-前置：Python 3.11+、Node.js、Git（`check-scope` 的 git 测试会用到）；默认离线、零第三方依赖。Windows 建议用 Git Bash 跑 `verify.sh`，CLI 可直接用 `python -m mcv`。
+前置：Python 3.11+、Node.js、Git（`check-scope` 的 git 测试会用到）；默认离线、零第三方依赖。硬门禁是跨平台的 `python scripts/verify.py`（Windows 无需 Git Bash）；`bash scripts/verify.sh` 是兼容入口，CLI 可直接用 `python -m mcv`。
 
 ## 1. 一键硬门禁
 
 ```bash
-bash scripts/verify.sh          # 全部 4 步
-bash scripts/verify.sh fast     # 仅 Python 单元测试
+python scripts/verify.py        # 全部 4 步（唯一实现）
+python scripts/verify.py fast   # 仅 Python 单元测试
+bash scripts/verify.sh          # 兼容入口，转发到 verify.py
 ```
 
 最终实测（2026-12-16 清理旧引擎后）：
 
 ```text
 == 1/4 Python 单元测试 ==
-Ran 68 tests in 5.1s
+................................................................
+Ran 136 tests in 7.3s
 OK
+-- PASS: 1/4 Python 单元测试
+
 == 2/4 dsh 插件冒烟（Node） ==
 ...
 all plugin smoke checks passed
+-- PASS: 2/4 dsh 插件冒烟（Node）
+
 == 3/4 文档漂移检查 ==
-文档检查通过（9 个文件，测试数量 68）
+文档检查通过（11 个文件，测试数量 114）
+-- PASS: 3/4 文档漂移检查
+
 == 4/4 MCV 运行态隔离自检 ==
 MCV 隔离自检通过（全量测试，运行态文件哈希未变）
+-- PASS: 4/4 MCV 运行态隔离自检
 
 ✅ 全部通过
 ```
 
+每个阶段单独捕获 stdout/stderr 再分组打印，因此不会再出现「unittest 摘要串到下一阶段标题下面」的错序（Windows PowerShell 汇流 stdout/stderr 时尤其明显）。
+
 插件冒烟共 **28 PASS**（`node dsh-plugin/test/tool_smoke.mjs`）。
 
 `verify.sh` 只跑仓库内可离线验证的门禁，不写仓库运行态：
-1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py` + `tests/test_mcv_onboarding.py`，68 tests；
-2. dsh 插件冒烟：只注册 `mcv` + `moss` 别名，覆盖所有 action 的端到端调用；
+1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py` + `tests/test_mcv_onboarding.py` + `tests/test_mcv_rooting.py` + `tests/test_mcv_hostenv.py` + `tests/test_mcv_claims.py` + `tests/test_mcv_memory.py`，136 tests；
+2. dsh 插件冒烟（**可选阶段**：仓库内没有 `dsh-plugin/` 时 SKIP 而非 FAIL）：只注册 `mcv` 一个工具，覆盖所有 action 的端到端调用；
 3. `python scripts/check_docs.py`：链接 / 代码路径 / 必需文件 / 测试数量一致；
 4. `python scripts/check_isolation.py`：全量测试前后 `evidence/`、`blackboard/`、`handoff/T-*.json`、`lessons.jsonl`、检索运行态哈希不变与无新增。
 
@@ -39,8 +50,15 @@ MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 ```powershell
 python -m mcv --json checklist              # 6 个 step 的完成判据 + 语音 / 通知映射
 python -m mcv --json doctor                 # repo/python/node/git/bash 只读检查
-python -m mcv celebrate repo                # 交互 TTY 才会真的播放/通知
-python -m mcv celebrate verify --detail "68 tests / 28 PASS"
+python -m mcv onboarding                    # 首检即任务：首次达成的步骤各响一次
+python -m mcv host                           # 宿主探测（DSH / 其他）+ 插件安装建议
+python -m mcv --json lesson suggest          # 从门禁证据挖候选经验（只读）
+python -m mcv --json toolbox candidates     # 尺规毕业候选 + 阈值（只读）
+python -m mcv --json lesson search "database is locked"   # 教训检索（未命中给 intake）
+python -m mcv --json lesson promote --lesson <les-xxx> --to E1  # 证据阶梯晋级
+python -m mcv --json memory brief --about "我要改生产配置"    # 动手前简报
+python -m mcv onboarding celebrate verify --detail "136 tests / 28 PASS"
+python -m mcv onboarding celebrate verify   # 幂等：已播过就跳过（--force 重响）
 python -m mcv celebrate subagent --failed   # failure-warning.mp3
 ```
 
@@ -57,13 +75,13 @@ python -m mcv celebrate subagent --failed   # failure-warning.mp3
 
 任一步失败：`python -m mcv celebrate <step> --failed` → `assets/voice/failure-warning.mp3`。`celebrate --silent` 只抑制 JSON 输出，不关闭彩蛋；`verify.sh` 用它避免污染日志。通知走 Windows Toast（Linux 用 `notify-send`），语音用后台子进程（MP3 由 WPF MediaPlayer，WAV 由 winsound）。Windows 上 PowerShell 子进程必须用 `CREATE_NO_WINDOW` 启动；若用 `DETACHED_PROCESS`，Windows PowerShell 会因没有控制台立即退出，`audio_scheduled` / `notification_scheduled` 仍返回 `true` 但实际既无声音也无通知。
 
-彩蛋交付是每用户 FIFO 队列：每次 `celebrate` / 首次 `init` / `verify.sh` 把「语音 + 通知」写成一个队列条目，由单个后台工人按入队顺序逐个执行（先完整播放语音，再弹通知），并发触发不会重叠/乱序。队列目录默认在系统临时目录 `mcv-eggs-<user>`，可用 `MCV_EGG_QUEUE_DIR` 覆盖。`verify.sh` 与首次 `init` 已自动触发对应彩蛋；不要在自动触发后再手动 `celebrate verify` / `celebrate unfold`，否则会重复排队。
+彩蛋交付是每用户 FIFO 队列：每次 `celebrate` / 首次 `init` / `verify.sh` 把「语音 + 通知」写成一个队列条目，由单个后台工人按入队顺序逐个执行（先完整播放语音，再弹通知），并发触发不会重叠/乱序。队列目录默认在系统临时目录 `mcv-eggs-<user>`，可用 `MCV_EGG_QUEUE_DIR` 覆盖。`verify.sh` 与首次 `init` 已自动触发对应彩蛋；不要在自动触发后再手动 `celebrate verify` / `celebrate unfold`，否则会重复排队 —— agent 用 `celebrate <step> --if-not-auto`：它按工作区记账（标记写在系统临时目录，不污染仓库），已播过就跳过并返回 `skipped:true`。
 
 agent / 工具终端（非 TTY）验证：
 
 ```bash
 MCV_EGG_FORCE=1 python -m mcv celebrate repo
-MCV_EGG_FORCE=1 python -m mcv celebrate verify --detail "68 tests / 28 PASS"
+MCV_EGG_FORCE=1 python -m mcv onboarding celebrate verify --detail "136 tests / 28 PASS"
 ```
 
 不设 `MCV_EGG_FORCE` 时，非 TTY 的 `celebrate` 应返回 `ok:true` 但 `audio_scheduled:false`、`notification_scheduled:false`（设计如此，不是失败）。`MCV_EGG_FORCE` 不绕过 `--quiet` / `--json` / `MCV_EASTER_EGG=0`。
@@ -109,13 +127,31 @@ python -m mcv --json --root $tmp check-scope --task T-001 --path "config/x.json"
 | `TestMcvRetrieval` | 中文 internal 排序与 provenance；空 / 非法输入回退；top_k 与预算截断；`allow_full_ref`；行锚点回读 / 路径安全；skills 两级与角色标签、代码块模板不产生幽灵技能；旧 registry 不再索引；TaskContract 外部策略权威；本地 / HTTP(fetcher) 外部证据落盘、HTML 清理、untrusted；抓取失败回退；`scope=all`；长文 chunk 回读 |
 | `TestChecklist`（onboarding） | 6 步清单与已提交语音存在；成功 / 失败文案与未知 step；doctor 的 repo/python/node/git/bash 检查；emit_step 入队 cue + 通知；play_cue 的 detached PowerShell MediaPlayer 参数；send_notification 的 Toast 参数与 human_mode 门控；CLI checklist / doctor / celebrate / --silent |
 | `TestEggQueue`（onboarding） | 每次 celebrate 只入队一个条目并 spawn 单个工人；json / quiet / `MCV_EASTER_EGG=0` 不入队；FIFO 顺序、逐条交付、队列清空；工人锁被占用时退出、过期锁可接管 |
+| `TestCelebrationIdempotency`（onboarding） | `--if-not-auto` 已播过就跳过（`skipped:true`）且不再入队；标记按工作区隔离；CLI 幂等 |
+| `TestRooting` | `.mcv-root` 标记往返与相对 code_root；损坏标记不致命；数据根优先级（`--root` > `MCV_ROOT` > 标记 > 当前目录）；`init` 生成标记与启动器且幂等；启动器钉住代码根与数据根 |
+| `TestLocking` | 锁文件落在 `blackboard/`；跨进程排他（拿不到就 `LockBusy`）；并发状态更新不丢写 |
+| `TestCitationChecks`（claims） | 真实引用通过；伪造引用被标为 missing；散文（e.g.）不被误判成路径；read_scope 缺失路径被列出；constraints / risk_notes / context_refs 产生 risk_hints |
+| `TestRetrievalPolicy` | `max_retrieval_rounds` 限制分层推进（超出的层被跳过）；默认三层全用；`context_refs` 并入查询；命中带 `citation` |
+| `TestFactCitationGate` | 事实里引用不存在的路径 → `FactRejected`；真实引用通过并记进 `citations`；无引用的事实仍可入库 |
+| `TestLessonCandidates` | 从门禁证据挖候选（失败原因 / 绿证据基线），按任务过滤 |
+| `TestToolboxGraduation` | 候选阈值（次数 / 通过率 / 修复动作）；`graduate` 写入与同名替换 |
+| `TestEvidenceLadder` | 等级归一；不许跳级 / 降级；E4 需 ≥2 个不同 client；intake 草案是 E0 |
+| `TestLessonSummary` | 教训带 id 与等级；检索命中与未命中（给 intake）；晋级只追加记录；两个 client 的复用才能升 E4；未知教训拒绝 |
+| `TestMemoryMechanism` | 事件追加；事故不衰减、普通事件衰减后休眠；显式休眠只追加标记且保留原行；事故不可遗忘；brief 分类（禁令 / 事故 / 教训 / 风险）；召回按相关度 × 强度排序；合并重复事件不删原始；体检统计 |
+| `TestHostDetection` | 宿主探测：无标记 → unknown；DSH 环境变量 / PATH 二进制 → dsh；`--host dsh` 声明覆盖推断；插件可选且给出 `install_bundle` 提示；已装判定（插件目录 / profile 补丁）；旧 id `moss-lite` 仍算已装；安装路由含 agent 与 GUI；bundle 名与三处插件身份文件一致 |
+| `TestRootResolutionAndScopeErrors` | CLI 根解析跟随 `.mcv-root`（子目录也能定位工作区）；非 git 根的 `check-scope` 干净报错（`scope_check_unavailable`）而不是裸 traceback；`.mcv-root` / `mcv.cmd` / `bin/mcv` 属系统路径 |
 
-插件冒烟覆盖：只注册 `mcv` + `moss`；schema / render；`status/new_task/retrieve/full_ref/gate/promote_fact/check_scope/handoff` 端到端；外部检索被合同拒绝；AT Field 越界；旧 `moss` 参数返回 `legacy_api_removed`。
+插件冒烟覆盖：只注册 `mcv`（旧 `moss` 别名已移除；bundle 名 `@local/mcv`）；schema / render；`status/new_task/retrieve/full_ref/gate/promote_fact/check_scope/handoff` 端到端；数据根与代码根分离（读 projectDir 的黑板、未配置时回落到 `.mcv-root` 标记根）；外部检索被合同拒绝；AT Field 越界。
 
 ## 4. 已知未验证 / 未落地
 
-- **运行中的 dsh / Web GUI 已验证**：2026-12-16 在本会话通过 `plugin_manager(action="install_bundle", target="D:\test\MCV\dsh-plugin")` 安装后，工具表出现 `mcv` / `moss`，两者 `action="status"` 均返回 `ok:true` 且读取 `D:\test\MCV`。插件默认 root 是已安装插件目录的上级目录；换 clone 后需重新 install 或配置 `projectDir`。
-- 旧 MOSS-Lite 引擎、旧测试、旧文档与历史记录已删除；不要再跑旧 `core.main`、`moss --memory` 等命令。
+- **运行中的 dsh / Web GUI 已验证**：2026-12-16 在本会话通过 `plugin_manager(action="install_bundle", target="D:\test\MCV\dsh-plugin")` 安装后，工具表出现 `mcv` / `moss`，两者 `action="status"` 均返回 `ok:true` 且读取 `D:\test\MCV`。**此后 `moss` 别名已彻底移除**（插件只注册 `mcv`），插件分别解析 `codeRoot`（含 `mcv/__main__.py` 的目录）与 `projectDir`（最近的 `.mcv-root` 标记目录）；换 clone 后需重新 install 或显式配置二者。
+- **本机（2026-12-17）实测**：`python -m mcv host` 判定宿主 = DSH（依据 `DSH_HOME` / `DSH_DATA` 环境变量与 PATH 上的 `dsh` 可执行文件），插件 `available=true` / `installed=false`，给出的动作是 `plugin_manager(action="install_bundle", target="<仓库目录>\dsh-plugin")`。
+- **本机 dsh CLI 是坏安装（未修）**：`D:\npm-global\dsh.ps1` 指向的 `node_modules/@deepseek-ai/dsh/lib/bin.js` 不存在 → `MODULE_NOT_FOUND`。因此本机只能走 GUI 或会话内 agent 路线装插件；`mcv host` 只给动作、不代装。
+- **插件改名后未在 DSH 宿主内复验**：bundle 已从 `@local/moss-lite` 改为 `@local/mcv`（`cordis.patch.yml` 的 `id` / `name` 同步改），旧 id 仍能被 `mcv host` 认成「已装」；改名后的首次安装仍需在宿主里手动做一次。
+- 旧 MOSS-Lite 引擎、旧测试、旧文档与历史记录已删除；`moss` 兼容别名（`moss.cmd` / `bin/moss` / `python -m moss` / 插件 moss 工具）也已移除；不要再跑旧 `core.main`、`moss --memory` 等命令。
 - 设计中的可选加法未落地：ResourceGuard（准入 / 背压 / 硬熔断 / 临时目录 delta 门禁）、常驻 Eye、Secretary、CR 状态机自动化、MCP 动态连接、向量 / rerank、内置外部搜索引擎、cache、技能毕业统计自动化、人类回填自动消费。
 - 长期成熟线指标（连续任务通过率、8h 人工介入次数、重复报错首次成功率提升）未做长期实测。
-- 单写者目前靠流程约定 + 原子替换，没有跨进程文件锁。
+- **两套新机制只在本机 / 临时工作区验证**：教训证据阶梯（E0→E4 晋级、E4 需两个 client 复用）与记忆事件流（衰减 / 休眠 / 简报 / 派生视图）已实测通过；**未**在真实长期项目里跑够样本，因此「E4 需要多少复用」等阈值仍是默认值，未做长期调参。
+- **宿主记忆能力（MisakaNet / DSH 记忆插件）本机不可用（未验证）**：DSH skill `moss-collab` 指向旧仓库 `D:/MOSS-Lite` 与已删除的 `moss` 工具；其引用的 `moss_brain.py`（knowledge / recall / remember，落在旧仓库的 scripts 目录）在该副本里**不存在**（实测）。因此本轮的记忆落点只有 MCV 自己的 `lessons.jsonl` / `toolbox/INDEX.md`；宿主侧记忆按 `docs/CONVENTIONS.md` §3 的约定交接，不硬接线。
+- 单写者已升级为机制：写路径持 `<root>/blackboard/.mcv.lock` 排他锁（POSIX `flock` / Windows `msvcrt.locking`），拿不到锁 fail-closed 报 `blackboard_busy`；跨机器共享文件系统（NFS/SMB）语义未做实测。

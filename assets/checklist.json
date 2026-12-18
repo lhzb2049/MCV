@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "note": "MCV 展开清单：6 步的唯一事实源。文字在此，判据探针在 mcv/onboarding.py。",
+  "steps": [
+    {
+      "id": "repo",
+      "order": 1,
+      "title": "拉取仓库成功",
+      "goal": "git clone 后仓库结构完整：mcv/、gates/、tests/、scripts/、assets/ 可读。",
+      "command": "git clone https://github.com/lhzb2049/MCV.git && cd MCV && python -m mcv doctor",
+      "cue": "connect-success",
+      "notification": "基地车已到位：mcv/、gates/、tests/、assets/ 齐全，准备检查本机环境。",
+      "failure": "仓库文件不齐或无法读取；请重新克隆并检查目录。"
+    },
+    {
+      "id": "env",
+      "order": 2,
+      "title": "本机环境就绪",
+      "goal": "Python 3.11+、Node 20+、Git、Bash 可用；python -m mcv 可运行，mcv doctor 全绿。",
+      "command": "python -m mcv doctor",
+      "cue": "pair-success",
+      "notification": "本机环境就绪：Python / Node / Git / Bash 检查通过。",
+      "failure": "本机环境缺项；按 mcv doctor 的提示安装 Python 3.11+ / Node 20+ / Git Bash 后重试。"
+    },
+    {
+      "id": "verify",
+      "order": 3,
+      "title": "系统自检通过",
+      "goal": "python scripts/verify.py 全绿：单元测试、插件冒烟、文档检查、隔离自检。",
+      "command": "python scripts/verify.py",
+      "cue": "lesson-found",
+      "notification": "系统自检通过：门禁、黑板、检索、插件冒烟全部正常。",
+      "failure": "系统自检未通过；读 scripts/verify.py 输出并修复后重跑。"
+    },
+    {
+      "id": "unfold",
+      "order": 4,
+      "title": "正式展开完成",
+      "goal": "在工作区根目录 mcv init 实际创建 contracts/、blackboard/、模板与导航（不是重复 init）。",
+      "command": "python -m mcv --root <新目录> init --project demo",
+      "cue": "deploy",
+      "notification": "Geofront 展开完成：新目录骨架已创建，可以开始接任务。",
+      "failure": "展开未完成；检查目录权限 / 目标目录是否已初始化或 --root 是否正确。"
+    },
+    {
+      "id": "task",
+      "order": 5,
+      "title": "第一条门禁通过",
+      "goal": "new-task → gate 绿 → promote-fact（绿证据入 FACTS）→ check-scope 全程走通。",
+      "command": "python -m mcv new-task ... → python -m mcv gate --task T-001 → python -m mcv promote-fact ...",
+      "cue": "pair-success",
+      "notification": "第一条门禁通过：合同、证据、黑板闭环成功。",
+      "failure": "第一条任务未闭环；读 evidence 尾部并按 STATUS 提示重试或生成 Handoff。"
+    },
+    {
+      "id": "subagent",
+      "order": 6,
+      "title": "子代理派遣正常",
+      "goal": "宿主 subagent 可派生、可回收回执；插件重载后可调用 mcv 工具。",
+      "command": "宿主 subagent(...) 收到回执；python -m mcv onboarding celebrate subagent",
+      "cue": "connect-success",
+      "notification": "Misaka Network 子代理派遣正常，已返回回执。",
+      "failure": "子代理派遣失败；检查宿主额度 / 工具可用性后重试。"
+    }
+  ]
+}

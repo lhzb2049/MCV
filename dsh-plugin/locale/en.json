@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "MCV (contracts · gates · blackboard · retrieval)",
-    "description": "mcv tool: TaskContract, deterministic gates, minimal blackboard, evidence facts, handoff packs and layered retrieval; moss is a compatibility alias for the same implementation.",
+    "description": "mcv tool: TaskContract, deterministic gates, minimal blackboard, evidence facts, handoff packs and layered retrieval. This bundle is optional on non-DSH hosts.",
     "detail": "README.md"
   }
 }

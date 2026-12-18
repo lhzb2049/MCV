@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-# Compatibility alias: moss -> mcv (历史命令名继续可用)
-set -euo pipefail
-cd "$(dirname "$0")/.."
-exec python -m moss "$@"

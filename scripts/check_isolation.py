@@ -13,6 +13,7 @@ RUNTIME_GLOBS = [
     "evidence/**/*",
     "blackboard/tasks/**/*",
     "handoff/T-*.json",
+    "memory/**/*",
     "mcv/retrieval/evidence_store/**/*",
     "mcv/retrieval/cache/**/*",
     "blackboard/STATE.md",
