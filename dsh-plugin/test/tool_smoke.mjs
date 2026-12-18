@@ -6,17 +6,42 @@
  * 外部检索策略、AT Field 越界、旧 moss 参数拒绝、输出渲染。
  */
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
 
 const repoDir = fileURLToPath(new URL('../../', import.meta.url))
-const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcv-smoke-'))
+// 工作区放在仓库内的 .tmp-tests/（已 gitignore），不用系统临时目录：
+// Windows 上系统 %TEMP% 可能被安全策略 / 索引服务锁住，Node 20 的 mkdtemp 与
+// writeFile 在那里会直接 EPERM（Node 24 不会），CI 用的正是 Node 20。
+const tmpRoot = path.join(repoDir, '.tmp-tests')
+fs.mkdirSync(tmpRoot, { recursive: true })
+const projectDir = path.join(tmpRoot, 'smoke-' + process.pid + '-' + Date.now())
+fs.mkdirSync(projectDir, { recursive: true })
+
+const sleep = (ms) => {
+  const shared = new SharedArrayBuffer(4)
+  Atomics.wait(new Int32Array(shared), 0, 0, ms)
+}
+
+/** 拷贝静态模板：Windows 上瞬时 EPERM / EBUSY（文件被占用）重试几次。 */
+function copyWithRetry(src, dest, tries = 5) {
+  for (let attempt = 1; attempt <= tries; attempt += 1) {
+    try {
+      fs.cpSync(src, dest, { recursive: true })
+      return
+    } catch (error) {
+      const code = error && error.code
+      const transient = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
+      if (!transient || attempt === tries) throw error
+      sleep(80 * attempt)
+    }
+  }
+}
 // 只复制静态模板：工作区骨架自己搭，不复制仓库的运行态黑板，也不复制 mcv 包。
 // 前者会让测试依赖仓库当前状态，后者会掩盖「代码根与数据根分离」这条新约定。
 for (const name of ['gates', 'contracts', 'toolbox']) {
-  fs.cpSync(path.join(repoDir, name), path.join(projectDir, name), { recursive: true })
+  copyWithRetry(path.join(repoDir, name), path.join(projectDir, name))
 }
 fs.mkdirSync(path.join(projectDir, 'blackboard', 'tasks'), { recursive: true })
 fs.writeFileSync(path.join(projectDir, 'blackboard', 'STATE.md'), [
@@ -45,6 +70,11 @@ process.on('exit', () => {
     fs.rmSync(projectDir, { recursive: true, force: true })
   } catch {
     /* Windows 偶发占用忽略 */
+  }
+  try {
+    fs.rmdirSync(tmpRoot)
+  } catch {
+    /* 非空就留着（gitignore 的临时目录） */
   }
 })
 
