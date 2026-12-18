@@ -20,7 +20,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
 
-from .retrieve import EVIDENCE_DIR, _bm25, _one_line, _sha, _utc_now, tokenize
+from ..util import collapse_ws as _one_line
+from ..util import sha256_text as _sha
+from ..util import utc_now as _utc_now
+from .retrieve import EVIDENCE_DIR, bm25, tokenize
 
 
 # ---------------------------------------------------------------- 外部抓取（可选模块）
@@ -290,7 +293,7 @@ def external_hits(
         provenance["path"] = fetched["path"]
     chunks = [text[i : i + chunk_size] for i in range(0, len(text), chunk_size)] or [""]
     docs = [tokenize(chunk) for chunk in chunks]
-    scores = _bm25(tokenize(query), docs)
+    scores = bm25(tokenize(query), docs)
     if not any(score > 0 for score in scores):
         scores = [1.0 / (index + 1) for index in range(len(chunks))]
     hits: list[dict[str, Any]] = []

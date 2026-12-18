@@ -21,15 +21,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
-import os
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
 from .retrieval.retrieve import tokenize
+from .util import append_jsonl, now_iso, one_line, read_jsonl
 
 EVENTS_REL = "memory/events.jsonl"
 
@@ -44,10 +43,6 @@ DEFAULT_WEIGHT = 80
 
 class MemoryError(ValueError):
     code = "memory_error"
-
-
-def _now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _parse_ts(value: Any) -> float:
@@ -98,12 +93,12 @@ class MemoryStore:
             raise MemoryError("weight 必须是整数") from exc
         if not 0 <= weight_int <= 100:
             raise MemoryError("weight 必须在 0..100 之间")
-        stamp = str(ts or "").strip() or _now_iso()
+        stamp = str(ts or "").strip() or now_iso()
         event = {
             "id": _event_id(kind_text, title_text, stamp),
             "kind": kind_text,
             "title": title_text,
-            "detail": " ".join(str(detail or "").splitlines()).strip(),
+            "detail": one_line(detail),
             "weight": weight_int,
             "client": " ".join(str(client or "").split()).strip(),
             "tags": [str(tag).strip() for tag in tags if str(tag).strip()],
@@ -112,37 +107,13 @@ class MemoryStore:
             "uses": 0,
             "status": "active",
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        needs_newline = False
-        if self.path.is_file() and self.path.stat().st_size > 0:
-            with self.path.open("rb") as handle:
-                handle.seek(-1, os.SEEK_END)
-                needs_newline = handle.read(1) not in {b"\n", b"\r"}
-        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
-            if needs_newline:
-                handle.write("\n")
-            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+        append_jsonl(self.path, [event])
         return event
 
     # ------------------------------------------------------------ 读
     def _rows(self) -> list[dict[str, Any]]:
         """文件里的全部行（含休眠标记）。"""
-        rows: list[dict[str, Any]] = []
-        if not self.path.is_file():
-            return rows
-        for index, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(data, dict):
-                data = dict(data)
-                data.setdefault("line", index)
-                rows.append(data)
-        return rows
+        return read_jsonl(self.path)
 
     def tombstones(self) -> list[dict[str, Any]]:
         """显式休眠标记（只追加，不物理删事件）。"""
@@ -333,16 +304,7 @@ class MemoryStore:
     # ------------------------------------------------------------ 维护
     def _append_raw(self, entry: dict[str, Any]) -> dict[str, Any]:
         """内部只追加写入（用于休眠标记）。"""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        needs_newline = False
-        if self.path.is_file() and self.path.stat().st_size > 0:
-            with self.path.open("rb") as handle:
-                handle.seek(-1, os.SEEK_END)
-                needs_newline = handle.read(1) not in {b"\n", b"\r"}
-        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
-            if needs_newline:
-                handle.write("\n")
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        append_jsonl(self.path, [entry])
         return entry
 
     def forget(self, event_id: str) -> dict[str, Any]:
@@ -366,7 +328,7 @@ class MemoryStore:
                     "target": target,
                     "kind": "forget",
                     "title": str(hit.get("title") or ""),
-                    "ts": _now_iso(),
+                    "ts": now_iso(),
                 }
             )
         return {

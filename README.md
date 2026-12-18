@@ -65,6 +65,7 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 │  ├─ lessons.py           # lessons.jsonl
 │  ├─ onboarding.py        # 6 步展开清单、doctor、首检点亮、步骤彩蛋、OS 通知
 │  ├─ branding.py          # 横幅 / 音频彩蛋（TTY / JSON / CI 安全）
+│  ├─ util.py              # 通用小工具（utf8 stdio / 时间戳 / 原子写 / JSONL）
 │  ├─ cli.py / __main__.py # `python -m mcv`
 │  └─ retrieval/           # 检索薄层：internal / skills；external 是可选模块（external.py）
 ├─ gates/run_gate.py       # 门禁脚本入口（复用 mcv.gate）
@@ -79,7 +80,7 @@ python -m mcv --json handoff --task T-001 --reason ambiguous \
 ├─ assets/                  # mcv_deploy.wav + assets/voice/*.mp3 + checklist.json（清单事实源）+ *.ps1（彩蛋助手）
 ├─ docs/                   # ONBOARDING（教程）/ CONVENTIONS（约定与 how-to）/ MEMORY（教训与记忆机制）/ DESIGN / HUMAN_PROTOCOL / RETRIEVAL / VERIFY / DSH_INTEGRATION
 ├─ dsh-plugin/             # 注册 mcv 工具（Node 内置模块）；**可选件**：宿主非 DSH 可整个不要
-├─ tests/                  # test_mcv.py、test_mcv_retrieval.py、test_mcv_onboarding.py、test_mcv_rooting.py、test_mcv_hostenv.py、test_mcv_claims.py
+├─ tests/                  # test_mcv.py、test_mcv_retrieval.py、test_mcv_onboarding.py、test_mcv_rooting.py、test_mcv_hostenv.py、test_mcv_claims.py、test_mcv_memory.py、test_mcv_util.py
 ├─ scripts/                # verify.py（跨平台硬门禁）、verify.sh（兼容入口）、check_docs.py、check_isolation.py
 ├─ bin/mcv                 # POSIX 启动器；Windows：mcv.cmd
 ├─ .mcv-root               # 根标记：代码根 / 数据根的锚点

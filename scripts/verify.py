@@ -24,14 +24,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULT_FILE = ROOT / "evidence" / "verify-last.json"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-
-def _utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-        except Exception:
-            pass
+from check_isolation import compare_snapshots, snapshot  # noqa: E402
+from mcv.util import utf8_stdio  # noqa: E402
 
 
 def _failed_test_ids(text: str) -> list[str]:
@@ -137,15 +134,18 @@ def _onboarding(failed: bool) -> None:
 
 
 def main() -> int:
-    _utf8_stdio()
+    utf8_stdio()
     mode = sys.argv[1] if len(sys.argv) > 1 else "all"
     fail = 0
     stages: list[dict[str, object]] = []
     tests = 0
 
+    before = snapshot()
     code, text = _stage(
         "1/4 Python 单元测试", [sys.executable, "-m", "unittest", "discover", "-s", "tests"]
     )
+    after = snapshot()
+    unit_code = code
     if code != 0:
         fail = 1
     stages.append({"stage": "unittest", "exit_code": code})
@@ -183,7 +183,27 @@ def main() -> int:
         fail = 1
     stages.append({"stage": "docs", "exit_code": code})
 
-    code, _ = _stage("4/4 MCV 运行态隔离自检", [sys.executable, "scripts/check_isolation.py"])
+    # 隔离自检复用 1/4 阶段快照，不再重跑全量测试；独立运行 check_isolation.py 仍会自跑一遍。
+    print("== 4/4 MCV 运行态隔离自检 ==", flush=True)
+    if unit_code != 0:
+        print("隔离自检用例本身失败：1/4 单元测试未通过，无法判定运行态隔离", flush=True)
+        code = 1
+    else:
+        problems = compare_snapshots(before, after)
+        if problems:
+            for line in problems:
+                print(line, flush=True)
+            code = 1
+        else:
+            print("MCV 隔离自检通过（全量测试，运行态文件哈希未变）", flush=True)
+            code = 0
+    print(
+        "-- PASS: {0}".format("4/4 MCV 运行态隔离自检")
+        if code == 0
+        else "-- FAIL: {0} (exit {1})".format("4/4 MCV 运行态隔离自检", code),
+        flush=True,
+    )
+    print("", flush=True)
     if code != 0:
         fail = 1
     stages.append({"stage": "isolation", "exit_code": code})

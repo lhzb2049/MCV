@@ -1,12 +1,12 @@
 # MCV 人类协议（HUMAN_PROTOCOL）
 
 > 目标：让人类做高价值输入，不做审批机器；让硅基沉淀 SOP 与失败模式，让碳基沉淀品味与变更原因。
-> 相关：`contracts/CR-TEMPLATE.md`、`blackboard/STATE.md`、`handoff/T-XXX.json`。
+> 相关：`blackboard/STATE.md`、`handoff/T-XXX.json`。
 
 ## 1. 反复无常的甲方 → 变更显式化（Change Request）
 
 - 区分**大改**（Goal / DoD / Scope）与**小改进**：大改走 CR，小改进写入偏好库，不打断短任务。
-- CR 模板：`contracts/CR-TEMPLATE.md`。字段：`cr_id, task_id, requested_by, change, reason, scope_impact, cost, decision, decided_by, decided_at`。
+- CR 字段（仓库不提供模板，采用时由人类自建）：`cr_id, task_id, requested_by, change, reason, scope_impact, cost, decision, decided_by, decided_at`。
 - 流程：冻结当前工蜂 → 生成新合同版本 / 新 task_id → 保留旧任务与旧合同 → 评估作废门禁 / Token / 时间 → Owner 决定 → 通过才继续。
 - 已合并 / 门禁绿的区域进入锁定区；再改走 CR + 宿主 HITL。
 - **当前实现**：模板与协议已落地；CR 状态机 / CLI 自动化未做，需 Owner 与宿主 Agent 按模板维护。

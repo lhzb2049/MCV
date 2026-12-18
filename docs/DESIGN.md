@@ -35,10 +35,11 @@ MCV/
 │  ├─ lessons.py           # lessons.jsonl
 │  ├─ onboarding.py        # 6 步展开清单（数据在 assets/checklist.json）/ doctor / 首检点亮 / OS 通知
 │  ├─ branding.py          # 横幅 / 音频彩蛋 / 每用户 FIFO 交付队列，TTY / JSON / CI 安全
+│  ├─ util.py              # 通用小工具（utf8 stdio / 时间戳 / 原子写 / JSONL）
 │  ├─ cli.py / __main__.py # `python -m mcv`
 │  └─ retrieval/           # internal / skills；external 为可选模块（external.py）；sources.yaml
 ├─ gates/run_gate.py       # 门禁脚本入口（复用 mcv.gate）
-├─ contracts/              # TEMPLATE.md、CR-TEMPLATE.md
+├─ contracts/              # TEMPLATE.md
 ├─ blackboard/             # STATE.md、FACTS.jsonl、tasks/（运行态 gitignore）
 ├─ handoff/                # TEMPLATE.json；具体 T-XXX.json 运行态 gitignore
 ├─ evidence/               # 门禁 / 越权证据（运行态 gitignore）
@@ -79,7 +80,7 @@ MCV/
 | `context_refs` | 可选检索关键词 / 索引 |
 | `retrieval` | `allow_external`、`allowed_sources`、`require_citations`、`max_retrieval_rounds` |
 
-解析只读第一个 `## ` 之前的 `- key: value` 顶层字段；`retrieval` 支持缩进子列表或单行 `key=value; ...`。非法 task_id、缺 goal / gate_cmd / write_scope、超时 / 重试 / 轮数非法、`allow_external=true` 但无 `trigger_explicit` 一律 `ContractError`（fail-closed）。CR 模板在 `contracts/CR-TEMPLATE.md`。
+解析只读第一个 `## ` 之前的 `- key: value` 顶层字段；`retrieval` 支持缩进子列表或单行 `key=value; ...`。非法 task_id、缺 goal / gate_cmd / write_scope、超时 / 重试 / 轮数非法、`allow_external=true` 但无 `trigger_explicit` 一律 `ContractError`（fail-closed）。CR 为可选人类制度，仓库不提供 CR 模板（见 `docs/HUMAN_PROTOCOL.md`）。
 
 ### 3.2 Gate Runner（`gates/run_gate.py` / `mcv.gate`）
 

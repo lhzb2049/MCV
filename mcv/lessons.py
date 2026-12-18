@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any
 
-from .board import now_iso
 from .intake import build_intake
 from .lesson_ladder import can_promote, level_value, normalize_level, summarize
+from .util import append_jsonl, now_iso, one_line, read_jsonl
 
 
 class LessonError(ValueError):
@@ -43,22 +42,7 @@ class LessonStore:
         self.path = self.root / "lessons.jsonl"
 
     def entries(self) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        if not self.path.is_file():
-            return rows
-        for index, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(entry, dict):
-                entry = dict(entry)
-                entry.setdefault("line", index)
-                rows.append(entry)
-        return rows
+        return read_jsonl(self.path)
 
     def add(
         self,
@@ -73,10 +57,10 @@ class LessonStore:
         level: str = "E1",
         domain: str = "",
     ) -> dict[str, Any]:
-        gate = " ".join(str(gate).splitlines()).strip()
+        gate = one_line(gate)
         result = str(result).strip().lower()
-        cause = " ".join(str(cause).splitlines()).strip()
-        fix = " ".join(str(fix).splitlines()).strip()
+        cause = one_line(cause)
+        fix = one_line(fix)
         if not gate and str(lesson_type or "lesson") != "intake":
             raise LessonError("lesson.gate 不能为空（intake 允许为空）")
         if result not in {"pass", "fail", "sop", "intake"}:
@@ -90,7 +74,7 @@ class LessonStore:
             "result": result,
             "cause": cause,
             "fix": fix,
-            "scope": " ".join(str(scope).splitlines()).strip(),
+            "scope": one_line(scope),
             "level": normalize_level(level),
             "domain": " ".join(str(domain or "").split()).strip(),
             "ts": stamp,
@@ -98,31 +82,11 @@ class LessonStore:
         entry["id"] = _entry_id(entry, stamp)
         if tags:
             entry["tags"] = [str(tag).strip() for tag in tags if str(tag).strip()]
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        needs_newline = False
-        if self.path.is_file() and self.path.stat().st_size > 0:
-            with self.path.open("rb") as handle:
-                handle.seek(-1, os.SEEK_END)
-                needs_newline = handle.read(1) not in {b"\n", b"\r"}
-        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
-            if needs_newline:
-                handle.write("\n")
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        return entry
-
+        return self._append(entry)
 
     # ------------------------------------------------- 只追加的内部写入
     def _append(self, entry: dict[str, Any]) -> dict[str, Any]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        needs_newline = False
-        if self.path.is_file() and self.path.stat().st_size > 0:
-            with self.path.open("rb") as handle:
-                handle.seek(-1, os.SEEK_END)
-                needs_newline = handle.read(1) not in {b"\n", b"\r"}
-        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
-            if needs_newline:
-                handle.write("\n")
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        append_jsonl(self.path, [entry])
         return entry
 
     def lessons(self) -> list[dict[str, Any]]:
@@ -242,7 +206,7 @@ class LessonStore:
                 "lesson": target_id,
                 "level": normalize_level(target),
                 "who": " ".join(str(who or "").split()).strip(),
-                "reason": " ".join(str(reason or "").splitlines()).strip(),
+                "reason": one_line(reason),
                 "ts": now_iso(),
             }
         )

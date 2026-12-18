@@ -7,16 +7,15 @@
 from __future__ import annotations
 
 import fnmatch
-import json
 import subprocess
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
 from . import claims
 from .contracts import TaskContract
 from .gate import _unique_evidence_path
+from .util import atomic_write_json, now_iso
 
 SYSTEM_PREFIXES = (
     "evidence/",
@@ -30,9 +29,7 @@ SYSTEM_PREFIXES = (
 SYSTEM_FILES = (
     ".mcv-root",
     "mcv.cmd",
-    "moss.cmd",
     "bin/mcv",
-    "bin/moss",
 )
 
 
@@ -197,9 +194,9 @@ def check_scope(
             "violations": violations,
             "checked": checked,
             "allowed_scope": list(contract.write_scope),
-            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "created_at": now_iso(),
         }
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        atomic_write_json(path, payload)
         result["evidence"] = path.relative_to(root_path).as_posix()
     return result
 

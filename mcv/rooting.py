@@ -23,8 +23,9 @@ import hashlib
 import json
 import os
 import tempfile
-from datetime import datetime
 from pathlib import Path
+
+from .util import atomic_write_json, now_iso
 
 ROOT_MARKER_NAME = ".mcv-root"
 ROOT_ENV_VAR = "MCV_ROOT"
@@ -77,12 +78,9 @@ def write_marker(root: str | Path, *, project: str = "", code_root_path: str | P
         "mcv_version": MARKER_VERSION,
         "project": project or root_path.name,
         "code_root": relative_code_root(root_path, code_path),
-        "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "created_at": now_iso(),
     }
-    path = marker_path(root_path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_json(marker_path(root_path), payload)
     return payload
 
 

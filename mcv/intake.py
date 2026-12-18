@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .util import one_line
+
 
 def build_intake(
     query: str,
@@ -26,9 +28,9 @@ def build_intake(
         "type": "intake",
         "level": "E0",
         "query": " ".join(str(query or "").split()),
-        "cause": " ".join(str(cause or "").splitlines()).strip(),
+        "cause": one_line(cause),
         "domain": " ".join(str(domain or "").split()).strip(),
-        "hint": " ".join(str(hint or "").splitlines()).strip(),
+        "hint": one_line(hint),
         "source": " ".join(str(source or "").split()).strip(),
         "result": "intake",
     }

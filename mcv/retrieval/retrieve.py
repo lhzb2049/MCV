@@ -9,15 +9,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
 import time
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+
+from ..util import collapse_ws as _one_line
+from ..util import sha256_text as _sha
 
 SCOPES = {"internal", "skills", "external", "all"}
 EVIDENCE_DIR = "mcv/retrieval/evidence_store"
@@ -43,7 +44,7 @@ def tokenize(text: str) -> list[str]:
     return tokens
 
 
-def _bm25(query_tokens: list[str], docs: list[list[str]]) -> list[float]:
+def bm25(query_tokens: list[str], docs: list[list[str]]) -> list[float]:
     if not docs or not query_tokens:
         return [0.0] * len(docs)
     n = len(docs)
@@ -68,28 +69,6 @@ def _bm25(query_tokens: list[str], docs: list[list[str]]) -> list[float]:
             score += idf * (freq * (k1 + 1.0) / denom) * (1.0 + math.log(qtf))
         scores.append(score)
     return scores
-
-
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _one_line(text: str) -> str:
-    return re.sub(r"\s+", " ", str(text or "")).strip()
-
-
-def _clip(text: str, limit: int) -> tuple[str, bool]:
-    if limit <= 0:
-        return "", bool(text)
-    if len(text) <= limit:
-        return text, False
-    if limit == 1:
-        return "…", True
-    return text[: limit - 1] + "…", True
 
 
 def _snippet(text: str, query: str, limit: int) -> tuple[str, bool]:
@@ -450,7 +429,7 @@ def _toolbox_skills(root: Path) -> list[dict[str, Any]]:
 def _skill_hits(root: Path, query: str) -> list[dict[str, Any]]:
     tool_hits = _toolbox_skills(root)
     docs = [tokenize(hit.get("_text", "")) for hit in tool_hits]
-    scores = _bm25(tokenize(query), docs)
+    scores = bm25(tokenize(query), docs)
     out: list[dict[str, Any]] = []
     for hit, score in zip(tool_hits, scores):
         if score <= 0:
@@ -579,7 +558,7 @@ def retrieve(
                 tokenize(str(doc.get("text", "")) + " " + str(doc.get("kind", "")))
                 for doc in docs
             ]
-            scores = _bm25(query_tokens, docs_tokens)
+            scores = bm25(query_tokens, docs_tokens)
             for doc, score in zip(docs, scores):
                 if score <= 0:
                     continue

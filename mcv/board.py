@@ -10,14 +10,20 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from . import claims, rooting
 from .locking import board_lock
+from .util import (
+    append_jsonl,
+    atomic_write_json,
+    atomic_write_text,
+    now_iso,
+    one_line,
+    read_jsonl,
+)
 from .contracts import (
     TASK_ID_RE,
     ContractError,
@@ -78,12 +84,6 @@ _SEED_FALLBACKS = {
         "## 完成回执要求\n只返回最小 JSON：\n"
         '{"status":"done|failed|need_human","artifact":"...","gate_exit":0,"evidence":"...","note":""}\n'
     ),
-    "contracts/CR-TEMPLATE.md": (
-        "# Change Request\n\n- cr_id: CR-XXX\n- task_id: T-XXX\n- requested_by: owner\n"
-        "- change: <Goal / DoD / Scope 的变更>\n- reason: <为什么现在变>\n"
-        "- scope_impact: <受影响的合同/门禁/分支>\n- cost: <作废的门禁、Token、时间估算>\n"
-        "- decision: pending\n- decided_by:\n- decided_at:\n"
-    ),
     "handoff/TEMPLATE.json": (
         '{\n  "task_id": "T-XXX",\n  "reason": "retry_exceeded | ambiguous | high_risk",\n'
         '  "evidence": ["evidence/T-XXX-YYYYMMDD-HHMMSS.json"],\n'
@@ -102,10 +102,6 @@ _SEED_FALLBACKS = {
         "- avoid: <常见失败模式，逗号分隔>\n```\n"
     ),
 }
-
-
-def now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def _check_task_id(task_id: str) -> str:
@@ -229,9 +225,8 @@ class Blackboard:
         if not moss_index.exists():
             moss_index.write_text(
                 "# MCV Index\n\n"
-                "> 初始只读导航，不注入全量。`moss` 只是 `mcv` 的兼容别名。\n\n"
+                "> 初始只读导航，不注入全量。\n\n"
                 "- `contracts/`: 每个任务的目标 / write_scope / gate_cmd；模板 `contracts/TEMPLATE.md`\n"
-                "- `contracts/CR-TEMPLATE.md`: 变更请求（CR）模板\n"
                 "- `blackboard/`: `STATE.md` / `FACTS.jsonl` / `tasks/T-XXX.json`\n"
                 "- `handoff/`: 超限 / 歧义 / 高危时的人工交接包（`TEMPLATE.json`）\n"
                 "- `lessons.jsonl`: 成功 SOP / 失败反例（一行一条）\n"
@@ -282,20 +277,17 @@ class Blackboard:
 
     @_locked_method
     def write_state(self, state: dict[str, Any]) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
         lines = [STATE_TITLE, ""]
         for key in STATE_KEYS:
             value = state.get(key, "")
             if key in STATE_BOOL_KEYS:
                 rendered = "true" if _truthy(value) else "false"
             else:
-                rendered = " ".join(str(value).splitlines()).strip()
+                rendered = one_line(value)
             lines.append(f"- {key}: {rendered}")
         for key in sorted(set(state) - set(STATE_KEYS)):
             lines.append(f"- {key}: {state[key]}")
-        tmp = self.state_path.with_name(self.state_path.name + ".tmp")
-        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        os.replace(tmp, self.state_path)
+        atomic_write_text(self.state_path, "\n".join(lines) + "\n")
 
     @_locked_method
     def _update_state(self, **updates: Any) -> dict[str, Any]:
@@ -310,10 +302,7 @@ class Blackboard:
         task_id = _check_task_id(str(task.get("task_id", "")))
         task["updated_at"] = now_iso()
         path = self.task_path(task_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(task, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        atomic_write_json(path, task)
 
     def read_task(self, task_id: str) -> dict[str, Any]:
         path = self.task_path(task_id)
@@ -564,10 +553,7 @@ class Blackboard:
             "created_at": now_iso(),
         }
         path = self.handoff_path(task_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        atomic_write_json(path, payload)
         task["status"] = "blocked"
         task["handoff"] = path.relative_to(self.root).as_posix()
         task["handoff_note"] = payload["ask"]
@@ -671,33 +657,11 @@ class Blackboard:
                 "missing": list(citations["missing"]),
             },
         }
-        self.facts_path.parent.mkdir(parents=True, exist_ok=True)
-        needs_newline = False
-        if self.facts_path.is_file() and self.facts_path.stat().st_size > 0:
-            with self.facts_path.open("rb") as handle:
-                handle.seek(-1, os.SEEK_END)
-                needs_newline = handle.read(1) not in {b"\n", b"\r"}
-        with self.facts_path.open("a", encoding="utf-8", newline="\n") as handle:
-            if needs_newline:
-                handle.write("\n")
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        append_jsonl(self.facts_path, [entry])
         return entry
 
     def read_facts(self) -> list[dict[str, Any]]:
-        facts: list[dict[str, Any]] = []
-        if not self.facts_path.is_file():
-            return facts
-        for line in self.facts_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(entry, dict):
-                facts.append(entry)
-        return facts
+        return read_jsonl(self.facts_path, with_line=False)
 
 
 __all__ = [

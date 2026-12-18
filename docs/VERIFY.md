@@ -15,7 +15,7 @@ bash scripts/verify.sh          # 兼容入口，转发到 verify.py
 ```text
 == 1/4 Python 单元测试 ==
 ................................................................
-Ran 141 tests in 7.4s
+Ran 146 tests in 11.9s
 OK
 -- PASS: 1/4 Python 单元测试
 
@@ -25,7 +25,7 @@ all plugin smoke checks passed
 -- PASS: 2/4 dsh 插件冒烟（Node）
 
 == 3/4 文档漂移检查 ==
-文档检查通过（12 个文件，测试数量 141）
+文档检查通过（12 个文件，测试数量 146）
 -- PASS: 3/4 文档漂移检查
 
 == 4/4 MCV 运行态隔离自检 ==
@@ -33,7 +33,7 @@ MCV 隔离自检通过（全量测试，运行态文件哈希未变）
 -- PASS: 4/4 MCV 运行态隔离自检
 
 ✅ 全部通过
-MCV-VERIFY result=ok tests=141 stages=unittest:ok,plugin_smoke:ok,docs:ok,isolation:ok
+MCV-VERIFY result=ok tests=146 stages=unittest:ok,plugin_smoke:ok,docs:ok,isolation:ok
 ```
 
 每个阶段单独捕获 stdout/stderr 再分组打印，因此不会再出现「unittest 摘要串到下一阶段标题下面」的错序（Windows PowerShell 汇流 stdout/stderr 时尤其明显）。
@@ -41,7 +41,7 @@ MCV-VERIFY result=ok tests=141 stages=unittest:ok,plugin_smoke:ok,docs:ok,isolat
 门禁最后会打印一行**机器可读的结论**（CI 靠它汇报结果）：
 
 ```text
-MCV-VERIFY result=ok tests=141 stages=unittest:ok,plugin_smoke:ok,docs:ok,isolation:ok
+MCV-VERIFY result=ok tests=146 stages=unittest:ok,plugin_smoke:ok,docs:ok,isolation:ok
 ```
 
 失败时 `result=failed`，并附 `failed_ids=<用例 id,...>`。CI（`.github/workflows/verify.yml`）把这一行写进**步骤名**，
@@ -57,10 +57,10 @@ MCV-VERIFY result=ok tests=141 stages=unittest:ok,plugin_smoke:ok,docs:ok,isolat
 插件冒烟共 **28 PASS**（`node dsh-plugin/test/tool_smoke.mjs`）。
 
 `verify.sh` 只跑仓库内可离线验证的门禁，不写仓库运行态：
-1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py` + `tests/test_mcv_onboarding.py` + `tests/test_mcv_rooting.py` + `tests/test_mcv_hostenv.py` + `tests/test_mcv_claims.py` + `tests/test_mcv_memory.py`，141 tests；
+1. `python -m unittest discover -s tests`：`tests/test_mcv.py` + `tests/test_mcv_retrieval.py` + `tests/test_mcv_onboarding.py` + `tests/test_mcv_rooting.py` + `tests/test_mcv_hostenv.py` + `tests/test_mcv_claims.py` + `tests/test_mcv_memory.py` + `tests/test_mcv_util.py`，146 tests；
 2. dsh 插件冒烟（**可选阶段**：仓库内没有 `dsh-plugin/` 时 SKIP 而非 FAIL）：只注册 `mcv` 一个工具，覆盖所有 action 的端到端调用；
-3. `python scripts/check_docs.py`：链接 / 代码路径 / 必需文件 / 测试数量一致；
-4. `python scripts/check_isolation.py`：全量测试前后 `evidence/`、`blackboard/`、`handoff/T-*.json`、`lessons.jsonl`、检索运行态哈希不变与无新增。
+3. `python scripts/check_docs.py`：链接 / 代码路径 / 必需文件 / 测试数量一致（测试数量用 `TestLoader.discover` 只收集不执行，不再重跑全量测试）；
+4. 运行态隔离自检：复用 1/4 阶段全量测试前后的快照，核对 `evidence/`、`blackboard/`、`handoff/T-*.json`、`lessons.jsonl`、检索运行态哈希不变与无新增（`python scripts/check_isolation.py` 单独运行时仍会自跑一遍全量测试）。
 
 ## 1.1 新用户教程 / 6 步展开清单（完整版在 `AGENTS.md` 第 0 节）
 
@@ -74,7 +74,7 @@ python -m mcv --json toolbox candidates     # 尺规毕业候选 + 阈值（只�
 python -m mcv --json lesson search "database is locked"   # 教训检索（未命中给 intake）
 python -m mcv --json lesson promote --lesson <les-xxx> --to E1  # 证据阶梯晋级
 python -m mcv --json memory brief --about "我要改生产配置"    # 动手前简报
-python -m mcv onboarding celebrate verify --detail "141 tests / 28 PASS"
+python -m mcv onboarding celebrate verify --detail "146 tests / 28 PASS"
 python -m mcv onboarding celebrate verify   # 幂等：已播过就跳过（--force 重响）
 python -m mcv celebrate subagent --failed   # failure-warning.mp3
 ```
@@ -98,7 +98,7 @@ agent / 工具终端（非 TTY）验证：
 
 ```bash
 MCV_EGG_FORCE=1 python -m mcv celebrate repo
-MCV_EGG_FORCE=1 python -m mcv onboarding celebrate verify --detail "141 tests / 28 PASS"
+MCV_EGG_FORCE=1 python -m mcv onboarding celebrate verify --detail "146 tests / 28 PASS"
 ```
 
 不设 `MCV_EGG_FORCE` 时，非 TTY 的 `celebrate` 应返回 `ok:true` 但 `audio_scheduled:false`、`notification_scheduled:false`（设计如此，不是失败）。`MCV_EGG_FORCE` 不绕过 `--quiet` / `--json` / `MCV_EASTER_EGG=0`。
@@ -147,6 +147,7 @@ python -m mcv --json --root $tmp check-scope --task T-001 --path "config/x.json"
 | `TestCelebrationIdempotency`（onboarding） | `--if-not-auto` 已播过就跳过（`skipped:true`）且不再入队；标记按工作区隔离；CLI 幂等 |
 | `TestRooting` | `.mcv-root` 标记往返与相对 code_root；损坏标记不致命；数据根优先级（`--root` > `MCV_ROOT` > 标记 > 当前目录）；`init` 生成标记与启动器且幂等；启动器钉住代码根与数据根 |
 | `TestLocking` | 锁文件落在 `blackboard/`；跨进程排他（拿不到就 `LockBusy`）；并发状态更新不丢写 |
+| `TestUtil`（util） | 原子写 JSON / 文本（自动建父目录、不留 `.tmp`）；JSONL 宽松读取（跳过空行 / 坏行 / 非对象、附 1-based `line`、可取消失）；缺尾换行时追加补行；时间戳 / 单行化 / 空白折叠 / SHA-256 |
 | `TestScratchIsolation`（rooting） | 测试暂存根在仓库外、不在任何 git 工作树内、且为规范长路径（非 8.3 短路径 / 符号链接别名）；仓库自身能被识别为 git 工作树（负样本）；启动器把非规范数据根写成解析后的绝对路径 |
 | `TestCitationChecks`（claims） | 真实引用通过；伪造引用被标为 missing；散文（e.g.）不被误判成路径；read_scope 缺失路径被列出；constraints / risk_notes / context_refs 产生 risk_hints |
 | `TestRetrievalPolicy` | `max_retrieval_rounds` 限制分层推进（超出的层被跳过）；默认三层全用；`context_refs` 并入查询；命中带 `citation` |

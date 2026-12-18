@@ -8,11 +8,15 @@
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from mcv.util import utf8_stdio  # noqa: E402
 
 DOC_FILES = [
     ROOT / "README.md",
@@ -34,6 +38,7 @@ REQUIRED = [
     "mcv/locking.py",
     "mcv/memory.py",
     "mcv/toolbox.py",
+    "mcv/util.py",
     "mcv/rooting.py",
     "mcv/warden.py",
     "mcv/onboarding.py",
@@ -50,6 +55,7 @@ REQUIRED = [
     "tests/test_mcv_hostenv.py",
     "tests/test_mcv_memory.py",
     "tests/test_mcv_rooting.py",
+    "tests/test_mcv_util.py",
     "scripts/verify.py",
     "scripts/verify.sh",
     ".mcv-root",
@@ -98,35 +104,20 @@ def path_exists(ref: str, doc: Path) -> bool:
 
 
 def actual_test_count() -> int | None:
+    """只收集不执行测试套件（``countTestCases``），避免门禁重复跑全量测试。"""
+
     try:
-        proc = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=180,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        loader = unittest.TestLoader()
+        suite = loader.discover(str(ROOT / "tests"))
+    except Exception:
         return None
-    for line in reversed((proc.stderr + proc.stdout).splitlines()):
-        match = re.match(r"Ran (\d+) tests?", line.strip())
-        if match:
-            return int(match.group(1))
-    return None
-
-
-def _utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-        except Exception:
-            pass
+    if loader.errors:
+        return None
+    return suite.countTestCases()
 
 
 def main() -> int:
-    _utf8_stdio()
+    utf8_stdio()
     problems: list[str] = []
     counts: dict[str, set[int]] = {}
     for rel in REQUIRED:

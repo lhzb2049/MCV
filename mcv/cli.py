@@ -21,9 +21,10 @@ from .gate import run_gate
 from .intake import build_intake
 from .lessons import LessonError, LessonStore, suggest_candidates
 from .locking import LockBusy
-from .memory import MemoryError, MemoryStore
+from .memory import MemoryStore
 from .toolbox import candidates as toolbox_candidates
 from .toolbox import graduate as toolbox_graduate
+from .util import utf8_stdio
 from .warden import check_scope
 
 
@@ -39,14 +40,6 @@ def _split_multi(values: list[str] | None) -> list[str]:
             if item and item not in out:
                 out.append(item)
     return out
-
-
-def _utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-        except Exception:
-            pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -679,7 +672,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _utf8_stdio()
+    utf8_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     tty = bool(getattr(sys.stdout, "isatty", lambda: False)())

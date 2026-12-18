@@ -6,11 +6,11 @@ import argparse
 import json
 import re
 import subprocess
-import sys
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from .util import atomic_write_json, now_iso, utf8_stdio
 
 SAFE_TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
@@ -123,18 +123,10 @@ def run_gate(
         "cwd": str(cwd_path),
         "stdout": stdout,
         "stderr": stderr,
-        "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "created_at": now_iso(),
     }
-    ev_path.write_text(json.dumps(full, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(ev_path, full)
     return result
-
-
-def _utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-        except Exception:
-            pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -152,7 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _utf8_stdio()
+    utf8_stdio()
     args = build_parser().parse_args(argv)
     result = run_gate(
         args.cmd,
