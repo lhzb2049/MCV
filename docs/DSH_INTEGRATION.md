@@ -120,10 +120,9 @@ mcv(action="handoff", task_id="T-001", reason="ambiguous", ask="选 A 还是 B�
 
 ## 5. HITL / 安全边界
 
-- `mcv` 自身不执行删除 / 外发 / 付费 / 物理 GUI 等动作；高危执行必须由宿主工具在 approval 下完成。
-- 脚本 / 黑板 / 检索层没有自批通道；模型不能传 `approve`。
-- `handoff` 只是把需要人类裁决的问题结构化写入 `handoff/T-XXX.json`，不是审批替代品。
-- 运行态默认不入 Git；插件不上发任何密钥；`python` 路径可用配置或 `MCV_PYTHON` 指定。
+- `mcv` 自身不执行删除 / 外发 / 付费 / 物理 GUI 等动作；高危执行必须由宿主在 approval 下完成。
+- 脚本 / 黑板 / 检索层没有自批通道（模型不能传 `approve`）；`handoff` 只是把需人类裁决的问题结构化写入 `handoff/T-XXX.json`，不是审批替代品。
+- 完整边界见 `docs/DESIGN.md` §5；运行态默认不入 Git，插件不上发任何密钥，`python` 路径可用配置或 `MCV_PYTHON` 指定。
 
 ## 6. 排错
 

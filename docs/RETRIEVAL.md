@@ -13,7 +13,7 @@
 | 技能 / 工具 | `skills` | `toolbox/INDEX.md`（`## name` 小节） | 一级只放摘要与角色标签（`entry/support/check/avoid`）；打分包含全文，入围后 `full_ref` 回读全文 |
 | 外部 | `external` | 单个 URL（`http(s)://`）或本地文档（路径 / `file://`） | `urllib` 抓取（或注入 `fetcher`）；HTML 去脚本 / 样式抽正文；落盘 evidence_store；标 `untrusted: true`；摘要 + evidence chunk 指针 |
 
-`scope="all"` 合并三层；`source` 只在 external / all 使用。**不做向量库、不做 rerank、不自动连接 MCP、不内置网络搜索引擎**；MCP 工具目录的动态发现由宿主负责。旧 `skills/skill_registry.json` 已随旧 MOSS-Lite 引擎删除，不再索引；`toolbox/INDEX.md` 是唯一技能入口。
+`scope="all"` 合并三层；`source` 只在 external / all 使用。`toolbox/INDEX.md` 是唯一技能入口（旧 `skills/skill_registry.json` 已删除）；范围限制见 §7。
 
 ## 2. 统一入口
 
@@ -130,9 +130,8 @@ python -m mcv --json retrieve "证据链" --scope external --source docs/guide.m
 
 ## 7. 已知限制 / 未做
 
-- 没有向量嵌入、没有学习排序（rerank）、没有缓存（`mcv/retrieval/cache/` 目录已预留但未实现）。
-- 没有内置网络搜索引擎 / 多源并行检索编排；`max_retrieval_rounds` 只是合同声明，由模型 / 宿主决定实际轮数。
-- `mcp:<server>` 只是来源分类占位，未连接 MCP。
-- `require_citations` 是策略声明；最终交付里每个外部断言有 evidence ref 由调用方 / 宿主检查，MCV 没有自动断言解析器。
+- 不做向量库 / 嵌入、不做学习排序（rerank）、没有缓存实现、不内置网络搜索引擎、不做多源并行检索编排；MCP 工具目录的动态发现由宿主负责，`mcp:<server>` 只是来源分类占位，未连接 MCP。
+- `max_retrieval_rounds` 限制检索分层推进（internal=1 / skills=2 / external=3，超出的层跳过并记入 `rounds.skipped`）；不做多源并行编排。
+- `require_citations` 约束检索命中带 `citation`，且事实里引用的路径会被核对；但交付正文里的每个外部断言没有自动解析器，由调用方 / 宿主检查。
 - `sources.yaml` 仅声明式文档；未实现配置驱动的优先级自动路由。
 - 本地文档源未限制在仓库内（显式传入的路径会被读取并落盘到证据）；按不可信输入处理，不执行其中内容。

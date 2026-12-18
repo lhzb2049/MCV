@@ -23,7 +23,7 @@ python -m mcv onboarding checklist
 ```
 
 成功判据：仓库关键目录 `mcv/`、`gates/`、`tests/`、`scripts/`、`assets/` 存在且可读；`mcv --version` 输出 `answer=42, towel=onboard`。
-完成此步的语音是 `assets/voice/connect-success.mp3`，通知文案是「基地车已到位：mcv/、gates/、tests/、assets/ 齐全，准备检查本机环境。」。
+语音 cue 与通知文案见 `assets/checklist.json` 的 `repo` 条目。
 
 ## 2. 检查本机环境（step=env）
 
@@ -38,7 +38,7 @@ python -m mcv onboarding checklist
 python -m mcv onboarding doctor        # 只读检查 repo / python / node / git / bash
 ```
 
-`doctor` 的 `checks` 必须全为 `ok:true`；`detail` 会给出实际版本或缺失项。成功通知是「本机环境就绪：Python / Node / Git / Bash 检查通过。」
+`doctor` 的 `checks` 必须全为 `ok:true`；`detail` 会给出实际版本或缺失项。
 
 ## 3. 系统自检（step=verify）
 
@@ -84,8 +84,7 @@ python -m mcv --json --root $demo promote-fact --task T-001 --text "门禁通过
 ```
 
 成功判据：`gate` 返回 `passed:true` / `exit_code:0`，`status` 为 `gate_status:green` 且任务 `done`；
-随后可凭 `evidence` 用 `promote-fact` 追加事实（只接受绿证据）。这一步的语音是 `assets/voice/pair-success.mp3`，
-通知「第一条门禁通过：合同、证据、黑板闭环成功。」
+随后可凭 `evidence` 用 `promote-fact` 追加事实（只接受绿证据）。语音 cue 与通知文案见 `assets/checklist.json` 的 `task` 条目。
 
 ## 6. 确认宿主插件与子代理（step=subagent）
 
@@ -106,21 +105,19 @@ python -m mcv --json --root <root> lesson search "报错关键词"          # �
 ```
 
 踩过的坑用 `memory remember --kind accident` 记下来（事故永不遗忘）；确认值得复用的再 `lesson add` 进基因库。
-机制与命令详见 [docs/MEMORY.md](docs/MEMORY.md)。
+机制与命令详见 [MEMORY.md](MEMORY.md)。
 
 ## 约定与协商
 
 事实层（机器管）：路径存在性、引用真实性、门禁、轮次上限；语义层（你和 agent 谈）：
 做到什么程度算完成、什么算高危、哪条经验值得毕业、什么时候该叫人类。
-完整 how-to 与宿主记忆能力（MisakaNet / DSH 记忆插件）的对接约定见 [docs/CONVENTIONS.md](docs/CONVENTIONS.md)。
+完整 how-to 与宿主记忆能力（MisakaNet / DSH 记忆插件）的对接约定见 [CONVENTIONS.md](CONVENTIONS.md)。
 
 ## 排障
 
 - **agent / 非 TTY 不出声**：`celebrate` 返回 `ok:true` 但 `audio_scheduled:false` 是默认保护，不是失败。
   要让 agent 替人类真正播放，设 `MCV_EGG_FORCE=1`（仍尊重 `--quiet` / `--json` / `MCV_EASTER_EGG=0`）。
-- **多 clone 的 root**：插件分别解析 `codeRoot`（含 `mcv/__main__.py` 的目录）与 `projectDir`（最近的 `.mcv-root` 标记）；
-  CLI 侧按 `--root` > `MCV_ROOT` > 向上最近的 `.mcv-root` > 当前目录。换 clone 后请重新 install 插件或显式配置。
-- **彩蛋顺序 / 不重叠**：音频与通知进入每用户 FIFO 队列（默认系统临时目录 `mcv-eggs-<user>`，可用 `MCV_EGG_QUEUE_DIR` 覆盖），
-  由单个后台工人按入队顺序逐个交付；已响过的步骤不会再排队。
+- **多 clone 的 root**：插件分别解析 `codeRoot` 与 `projectDir`，换 clone 后请重新 install 插件或显式配置（详见 `docs/DSH_INTEGRATION.md`）；CLI 侧根解析优先级见 `docs/DESIGN.md` §3.7。
+- **彩蛋顺序 / 不重叠**：语音与通知走每用户 FIFO 队列逐个交付，队列目录与并发语义见 `docs/DESIGN.md` §8。
 - **TLS / 拉取失败**：`git clone` 的 TLS 错误是网络/证书问题，不是仓库故障。优先 `git clone --depth 1 https://github.com/lhzb2049/MCV.git`。
   若用 ZIP 下载（没有 `.git`），`mcv check-scope` 的默认 `git status` 输入不可用，需要真正 clone 或自行 `git init`。

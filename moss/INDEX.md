@@ -28,20 +28,8 @@
 - `docs/DSH_INTEGRATION.md`: dsh 原生工具
 - `AGENTS.md`: 硬约束与验收口径
 
-## 最小闭环
+## 最小闭环 / 根解析 / 彩蛋
 
-1. `python -m mcv new-task ...` → `contracts/T-XXX.md` + `blackboard/tasks/T-XXX.json`
-2. 工蜂在宿主沙箱 / `write_scope` 内干活
-3. `python -m mcv gate --task T-XXX` → 绿则更新黑板并交付；红则带 evidence 尾部重试（≤ retry_limit）
-4. 只有门禁绿证据才能 `mcv promote-fact`；超限 / 歧义 / 高危才 `mcv handoff`
-5. 交付前 `mcv check-scope --task T-XXX`；按需 `mcv retrieve`
-
-## 根解析
-
-数据根按 `--root` > `MCV_ROOT` > 向上最近的 `.mcv-root` 标记 > 当前目录 解析；代码根由 import 位置决定。
-工作区里的 `mcv.cmd` / `bin/mcv` 启动器已钉住两者，任意目录都能直接调用该工作区的 mcv。
-
-## 彩蛋
-
-6 步展开清单的文字在 `assets/checklist.json`；`python -m mcv onboarding` 逐条判定完成情况，
-首次达成的步骤各点亮一次彩蛋，**之后不再重复**（按工作区记账）。
+- 最小闭环（new-task → gate → promote-fact / handoff → check-scope）：见 `docs/DESIGN.md` §4。
+- 根解析（数据根优先级、代码根与启动器）：见 `docs/DESIGN.md` §3.7。
+- 6 步展开清单与彩蛋：文字在 `assets/checklist.json`，判据与触发见 `docs/ONBOARDING.md`。

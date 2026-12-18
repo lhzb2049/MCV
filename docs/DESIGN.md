@@ -6,7 +6,7 @@
 
 > 一台可迁移的基地车：展开后是项目 Geofront；工蜂是可替换的 Misaka Network；铁律是 Central Dogma 死命令门禁与 AT Field 边界；最高禁区是 Terminal Dogma（人类 HITL）；统合记忆是极简黑板 + 经验索引；人类是唯一合法外部接口与品味 Oracle。
 
-本仓库已按 2026-12-16 分享对话的 MCV 主设计 + 检索增强补充完成改造。旧 MOSS-Lite 重型引擎、旧测试、旧文档与历史记录已移除；`core/`、`adapters/`、`agents/`、`skills/`、`config/`、`memory/`、`records/` 等不再存在。`moss` 只剩目录名 `moss/INDEX.md`（导航文件），不再是命令或工具名。
+本仓库已按 2026-12-16 分享对话的 MCV 主设计 + 检索增强补充完成改造。旧 MOSS-Lite 重型引擎、旧测试、旧文档与历史记录已移除；旧结构目录 `core/`、`adapters/`、`agents/`、`skills/`、`config/`、`records/` 不再存在（`memory/` 是新的会话记忆运行态目录，见目录树）。`moss` 只剩目录名 `moss/INDEX.md`（导航文件），不再是命令或工具名。
 
 ## 1. 设计原则
 
@@ -30,7 +30,13 @@ MCV/
 │  ├─ gate.py              # 确定性门禁引擎
 │  ├─ board.py             # STATE / FACTS / tasks / handoff
 │  ├─ locking.py           # 黑板单写者文件锁（POSIX flock / Windows msvcrt）
+│  ├─ claims.py            # 声明字段的事实层核对（引用真实性 / 路径存在性 / 风险提示）
+│  ├─ memory.py            # 会话记忆：事件唯一真相、遗忘设计、动手前简报
+│  ├─ lesson_ladder.py     # 教训的证据阶梯 E0–E4
+│  ├─ intake.py            # 未命中 → intake（落空变成原料）
+│  ├─ toolbox.py           # 尺规毕业机制：候选统计 + 落库（人 / agent 拍板）
 │  ├─ rooting.py           # 根解析：.mcv-root 标记 + 代码根 / 数据根分离
+│  ├─ hostenv.py           # 宿主探测（DSH / 其他）+ 插件安装建议
 │  ├─ warden.py            # AT Field：write_scope 边界检查
 │  ├─ lessons.py           # lessons.jsonl
 │  ├─ onboarding.py        # 6 步展开清单（数据在 assets/checklist.json）/ doctor / 首检点亮 / OS 通知
@@ -39,23 +45,26 @@ MCV/
 │  ├─ cli.py / __main__.py # `python -m mcv`
 │  └─ retrieval/           # internal / skills；external 为可选模块（external.py）；sources.yaml
 ├─ gates/run_gate.py       # 门禁脚本入口（复用 mcv.gate）
-├─ contracts/              # TEMPLATE.md
+├─ contracts/              # TEMPLATE.md（CR 为可选人类制度，仓库不提供模板）
 ├─ blackboard/             # STATE.md、FACTS.jsonl、tasks/（运行态 gitignore）
 ├─ handoff/                # TEMPLATE.json；具体 T-XXX.json 运行态 gitignore
 ├─ evidence/               # 门禁 / 越权证据（运行态 gitignore）
 ├─ toolbox/INDEX.md        # 稳定尺规索引（摘要 + full_ref 全文）
 ├─ moss/                   # 导航 INDEX.md（入口导航）
 ├─ lessons.jsonl           # 成功 SOP / 失败反例，一行一条
-├─ assets/                  # mcv_deploy.wav + voice/*.mp3 + checklist.json（清单事实源）+ *.ps1（彩蛋助手）
-├─ docs/                   # ONBOARDING（教程）/ DESIGN / HUMAN_PROTOCOL / RETRIEVAL / VERIFY / DSH_INTEGRATION
+├─ memory/                 # 会话记忆事件流（运行态，不入库）
+├─ assets/                 # mcv_deploy.wav + voice/*.mp3 + checklist.json（清单事实源）+ *.ps1（彩蛋助手）
+├─ docs/                   # ONBOARDING / CONVENTIONS / MEMORY / DESIGN / HUMAN_PROTOCOL / RETRIEVAL / VERIFY / DSH_INTEGRATION
 ├─ dsh-plugin/             # 注册 mcv 工具（Node 内置模块）；可选件：宿主非 DSH 可整个不要
-├─ tests/                  # test_mcv.py、test_mcv_retrieval.py、test_mcv_onboarding.py、test_mcv_rooting.py
+├─ tests/                  # test_mcv.py、test_mcv_retrieval.py、test_mcv_onboarding.py、test_mcv_rooting.py、test_mcv_hostenv.py、test_mcv_claims.py、test_mcv_memory.py、test_mcv_util.py
 ├─ scripts/                # verify.py（跨平台硬门禁）、verify.sh（兼容入口）、check_docs.py、check_isolation.py
 ├─ bin/mcv                 # POSIX 启动器；Windows：mcv.cmd
 ├─ .mcv-root               # 根标记：代码根 / 数据根的锚点
 ├─ AGENTS.md
 └─ README.md
 ```
+
+> 本树是仓库目录结构的唯一来源；README 与各文档只给顶层摘要或指针。
 
 - 不建数据库、不做常驻看板 / Eye 服务、不做辩论。
 - `evidence/`、`blackboard/tasks/`、具体 `handoff/T-*.json`、`mcv/retrieval/evidence_store/` 不入 Git（见 `.gitignore`）。
@@ -182,14 +191,13 @@ dsh 插件同理拆分：`codeRoot` 向上找含 `mcv/__main__.py` 的目录（s
 
 ## 8. 彩蛋
 
-- **首检即任务，之后不重复**：彩蛋不再是「每次运行都响一遍」的噪声，而是**展开清单每一步的完成反馈**。`mcv onboarding` 逐条判定 6 步的完成情况（判据探针在 `mcv/onboarding.py`，步骤文字在 `assets/checklist.json`），**首次达成的步骤各入队一次**；已响过的步骤自动跳过并返回 `skipped:true`（按工作区记账，标记写在系统临时目录，不污染仓库）。`scripts/verify.py` 末尾自动调用它，所以「第一次自检」就是整个仪式的点火时刻；`mcv init` 首次创建骨架时也走同一路径（`unfold` 步）。要重响显式 `--force`。
-- 队列语义不变：条目写入每用户 FIFO 队列（默认系统临时目录 `mcv-eggs-<user>`，可用 `MCV_EGG_QUEUE_DIR` 覆盖），由单个 detached 后台工人持有目录锁按 ticket 序号逐条交付（先完整播放语音，再弹通知），父 CLI 不等待；连续 / 并发触发不会重叠或乱序。
-- 跨平台脚本外置：语音播放与通知的 PowerShell 实现放在 `assets/play_cue.ps1` / `assets/notify.ps1`，Python 侧只负责调度（`-File` + base64 参数），不再把脚本文本塞进命令行。重复 `init`、普通命令、`--json` / `--quiet` 均不打印横幅 / 不自动播放；`--root` 指向新文件夹时音频素材仍取自 MCV 基础仓库的 `assets/`。
-- 音频文件缺失时仅 Windows 用 `winsound.Beep` 短序列；其他平台静默；不阻塞主流程。
-- 环境：`MCV_EASTER_EGG=0` 全关；`MCV_EGG_FORCE=1` 允许 agent / 非 TTY 触发语音 + 通知（仍尊重 `--quiet` / `--json` 与 `MCV_EASTER_EGG=0`；三行横幅仍只在真实 TTY 打印，避免污染 JSON / 管道）。
-- `[AT FIELD] path_escape rejected — write_scope violated`：越界人类 stderr（`mcv/branding.py` 的 `log_path_denied`）。
-- `mcv --version`：`MCV 1.0.0 — answer=42, towel=onboard`。
-- **6 步展开清单（完整教程在 `docs/ONBOARDING.md`）**：`repo → env → verify → unfold → task → subagent`。每步成功对应语音 + 文字通知：`connect-success.mp3`（仓库 / 子代理）、`pair-success.mp3`（环境 / 第一任务）、`lesson-found.mp3`（系统自检）、`mcv_deploy.wav`（正式展开）；任何一步失败可用 `--failed` 触发 `failure-warning.mp3`。`python -m mcv onboarding checklist` 列出清单，`python -m mcv onboarding celebrate <step> [--failed] [--detail ...] [--force]` 手动点火，`python -m mcv onboarding doctor` 只读检查 repo / Python / Node / Git / Bash；`python scripts/verify.py` 全绿后自动跑 `mcv onboarding`（首检即任务），首次 `init` 自动点亮 `unfold` 的横幅、音频与通知。语音素材与 Apache-2.0 许可见 `assets/voice/README.md`。文字彩蛋通过 Windows Toast（Linux `notify-send`）通知展示。
+用户侧行为（6 步清单、触发时机、手动 `celebrate`、`--failed` / `--force`）以 [ONBOARDING.md](ONBOARDING.md) 为准；步骤文字的唯一事实源是 `assets/checklist.json`，判据探针在 `mcv/onboarding.py`。设计要点：
+
+- **首检即任务**：`scripts/verify.py` 末尾自动跑 `mcv onboarding`，逐条判定已完成步骤，**首次达成的各入队一次**；按工作区记账（标记在系统临时目录，不污染仓库），已响过自动跳过；`mcv init` 首次创建骨架点亮 `unfold` 步。要重响显式 `--force`。
+- **FIFO 队列**：条目写入每用户队列（默认系统临时目录 `mcv-eggs-<user>`，可用 `MCV_EGG_QUEUE_DIR` 覆盖），单个 detached 后台工人持目录锁按 ticket 序号逐条交付（先完整播放语音，再弹通知），父 CLI 不等待；连续 / 并发触发不会重叠或乱序。
+- **脚本外置**：语音 / 通知的 PowerShell 实现在 `assets/play_cue.ps1` / `assets/notify.ps1`，Python 只调度（`-File` + base64 参数）。重复 `init`、普通命令、`--json` / `--quiet` / 非 TTY 不打印横幅、不自动播放；音频素材始终取自代码根 `assets/`。音频缺失时仅 Windows 用 `winsound.Beep`，其他平台静默，不阻塞主流程。Windows 上 PowerShell 子进程必须用 `CREATE_NO_WINDOW`：若用 `DETACHED_PROCESS` 会因无控制台立即退出，`audio_scheduled` / `notification_scheduled` 仍报 `true` 但实际既无声也无通知。
+- **环境开关**：`MCV_EASTER_EGG=0` 全关；`MCV_EGG_FORCE=1` 允许 agent / 非 TTY 触发语音 + 通知（仍尊重 `--quiet` / `--json` / `MCV_EASTER_EGG=0`；三行横幅仍只在真实 TTY 打印）。
+- 其他：越界人类 stderr `[AT FIELD] path_escape rejected — write_scope violated`（`mcv/branding.py` 的 `log_path_denied`）；`mcv --version` 输出 `MCV 1.0.0 — answer=42, towel=onboard`；语音素材与 Apache-2.0 许可见 `assets/voice/README.md`；文字通知走 Windows Toast（Linux `notify-send`）。
 
 ## 9. 落地状态与未落地
 
@@ -205,25 +213,16 @@ dsh 插件同理拆分：`codeRoot` 向上找含 `mcv/__main__.py` 的目录（s
 
 ### 9.1 空转清单（哪些环节实际不产生作用）
 
-本节是审计结果，**如实标注**：MCV 里有一部分环节只写下来、不产生机械效果。
-审计之后已给其中几项补上**事实层**机械约束（语义层仍由人和 agent 协商，见 `docs/CONVENTIONS.md`）。
+本节是审计结果，**如实标注**。硬约束（`write_scope` / `gate_cmd` / `retry_limit` / 外部检索授权 / `evidence → promote-fact`）见 §3，
+声明字段的事实层校验（`deliverable` / `read_scope` / `constraints` / `risk_notes` / `context_refs` / `require_citations` / `max_retrieval_rounds`）
+已补齐，权威表在 `docs/CONVENTIONS.md` §1。仍有边界或无生产调用点的部分：
 
 | 环节 | 实际状态 | 证据 |
 | :--- | :--- | :--- |
-| `write_scope` / `goal` / `gate_cmd` / `gate_timeout_sec` / `retry_limit` | **有机械约束** | AT Field 判定、门禁超时、超限自动 Handoff |
-| `trigger_explicit` / `allow_external` / `allowed_sources` | **有机械约束** | 外部检索授权与来源白名单，不满足直接拒绝 |
-| `evidence` → `promote-fact` | **有机械约束** | 只接受绿证据，伪造 / 越界 / 任务不符一律拒绝 |
-| `deliverable` / `read_scope` | **有了事实层校验**：声明里点名的路径会被核对存在性（`read_scope_missing`） | `mcv/claims.py`；「做到什么程度算完成」仍由人和 agent 协商 |
-| `constraints` / `risk_notes` | **只提示、不阻断**：非空时给出 `risk_hints`（逐条对照 / 走宿主 approval / `handoff --reason high_risk`） | `mcv/claims.py`；什么算高危由人和 agent 协商 |
-| `context_refs` | **有机械约束**：`retrieve --task` 自动把这些词并入查询 | `mcv/retrieval/retrieve.py` |
-| `retrieval.require_citations` | **有机械约束（部分）**：命中必须带 `citation`；**事实里引用的路径必须真实存在**，否则拒绝提升事实（`fact_rejected`） | `mcv/board.py` + `mcv/claims.py`；该不该引用、引用多细仍由人和 agent 协商 |
-| `retrieval.max_retrieval_rounds` | **有机械约束**：限制检索分层推进（internal=1 / skills=2 / external=3），超出的层被跳过并写进 `rounds.skipped` | `mcv/retrieval/retrieve.py` |
-| `lessons.jsonl` | **不再是「永远空」**：机器能从门禁证据挖候选（`mcv lesson suggest`），落库仍要人 / agent 点头 | `mcv/lessons.py` 的 `suggest_candidates` |
-| `toolbox/INDEX.md` | **不再是「永远空」**：有毕业候选与阈值（`mcv toolbox candidates`），落库要人 / agent 点头（`mcv toolbox graduate`） | `mcv/toolbox.py` |
-| handoff 的 `ambiguous` / `high_risk` 理由 | **只能手动触发**：`ambiguous` 是 CLI 的 `--reason` 默认值，`high_risk` 也只能显式指定。只有 `retry_exceeded` 是自动的（门禁连续失败 > `retry_limit`） | `mcv/board.py` 里 `_write_handoff` 的自动调用只有 `retry_exceeded` 一处；`ambiguous` / `high_risk` 只能由 `mcv handoff --reason` 产生 |
-| `branding.play_deploy_audio` / `log_terminal_dogma` | **已删除**：无生产调用点，只被自测引用 | 本轮清理 |
+| handoff 的 `ambiguous` / `high_risk` 理由 | **只能手动触发**：`ambiguous` 是 CLI 的 `--reason` 默认值，`high_risk` 也只能显式指定。只有 `retry_exceeded` 是自动的（门禁连续失败 > `retry_limit`） | `mcv/board.py` 里自动写 handoff 只有 `retry_exceeded` 一处 |
+| `branding.play_deploy_audio` / `log_terminal_dogma` | **已删除**：无生产调用点，只被自测引用 | 已清理 |
 | `Blackboard.read_handoff` | **无生产调用点**（只有自测在用），保留为读回交接包的公开 API | 保留但标注 |
-| `mcv/retrieval/cache/` | **没有任何实现**：全仓库 0 处代码引用，只在 `.gitignore` 里留过规则 | 本轮已删目录 + 删规则 |
+| 检索缓存 | **没有任何实现**：全仓库 0 处代码引用，无缓存目录 | 已删目录与 `.gitignore` 规则 |
 | `mcv/retrieval/evidence_store/` | 目录**不在库里**（无 .gitkeep），由 `mcv/retrieval/external.py` 运行时 `mkdir` 创建 | `.gitignore` 只忽略目录内容，不留死例外 |
 
 > 结论：MCV 的机械约束集中在 **门禁 + AT Field + 证据链 + 黑板锁 + 声明核对** 五处；
@@ -248,20 +247,8 @@ agent 在 DSH 会话里读到 `mcv host` 的输出后，直接执行它给出的
 
 ### 9.3 声明字段的「事实层」补齐（T-005）
 
-审计发现的空转位里，有几项可以补上**确定性**的事实校验，本轮已做：
-
-| 环节 | 补上的机械面 | 实现 |
-| :--- | :--- | :--- |
-| 引用真实性 | 事实里点名的路径必须真实存在，否则拒绝提升事实 | `mcv/claims.py` + `mcv/board.py` |
-| 交付物 / 只读依赖 | 声明路径存在性核对（缺失只提示） | `mcv/claims.py` + `mcv/warden.py` |
-| 风险提示 | `constraints` / `risk_notes` 非空时给 `risk_hints` | `mcv/claims.py` |
-| 取材关键词 | `context_refs` 并入检索查询 | `mcv/retrieval/retrieve.py` |
-| 检索轮次 | `max_retrieval_rounds` 限制分层推进 | `mcv/retrieval/retrieve.py` |
-| 引用标注 | 命中带 `citation`（文件 ref 或 URL + sha） | `mcv/retrieval/retrieve.py` |
-| 经验 / 尺规不再永远空 | `lesson suggest` 挖候选、`toolbox candidates` + `graduate` 走毕业流程 | `mcv/lessons.py` + `mcv/toolbox.py` |
-
-**仍然不自动的**：不自动写 `lessons.jsonl` / `toolbox/INDEX.md`，不自动生成 Handoff，不替宿主审批。
-语义怎么定、何时该叫人类——见 `docs/CONVENTIONS.md`（含与宿主记忆能力的对接约定）。
+声明字段各自的机械面（引用真实性、交付物 / 只读依赖、风险提示、`context_refs`、检索轮次与引用标注）与经验 / 尺规候选流程
+统一维护在 `docs/CONVENTIONS.md` §1–§2。**仍然不自动的**：不自动写 `lessons.jsonl` / `toolbox/INDEX.md`，不自动生成 Handoff，不替宿主审批。
 
 ### 9.4 抽出来的两套机制（教训总结 / 记忆）
 
@@ -274,35 +261,19 @@ agent 在 DSH 会话里读到 `mcv host` 的输出后，直接执行它给出的
 
 详见 `docs/MEMORY.md`。**边界**：不自动写基因库、不自动搬记忆、不引第三方依赖、不写宿主私有存储。
 
-### 9.5 CI 红灯的定位与「测试暂存根」（本轮）
+### 9.5 测试暂存根与 CI 可观测性
 
-CI（`windows-latest`，Python 3.12 + Node 20）连续两次红，而本机门禁全绿——差别在**环境**，不在代码：
+CI 曾连续两次红而本机绿，根因都在**测试环境差异**而非产品逻辑，已入档 `lessons.jsonl`：
 
-| 差异 | 本机 | CI | 后果 |
-| :--- | :--- | :--- | :--- |
-| 临时目录 | `tempfile` 判定系统 `%TEMP%` 可写 | 系统临时目录不可写时 `tempfile` **回退到 cwd** | 测试暂存区落进仓库 |
-| 解释器 | Python 3.11 | Python 3.12 | 临时目录候选的判定行为不同 |
+- 系统临时目录不可写时 `tempfile` 会回退到 cwd → 暂存区落进仓库，污染 `.mcv-root` 根解析与 git 工作树；
+- Windows CI 的 `%TEMP%` 是 8.3 短路径，`Path.resolve()` 展开成长路径后，测试拿未解析路径做子串断言会假失配。
 
-暂存区落进仓库会引出两个**与代码逻辑无关**的假故障：仓库根的 `.mcv-root` 被「向上找标记」命中（根解析优先级用例红）、
-git 工作树把测试自己写的文件算成变更（git 不可用报错用例红）。
+修法：`tests/scratch.py` 统一挑「仓库外 + 无 git 祖先」并 `.resolve()` 成规范长路径的暂存根；
+`tests/test_mcv_rooting.py` 的 `TestScratchIsolation` 锁住不变量。`scripts/verify.py` 末行输出机器可读结论
+`MCV-VERIFY result=... stages=...`，CI 把它写进步骤名，无需 job 日志权限也能从公开 API 定位红在哪一阶段。
 
-修法（只动事实层，不改产品语义）：测试暂存根由 `tests/scratch.py` 显式挑一个「仓库外 + 没有 git 祖先」的目录，
-不再依赖系统临时目录位置；`tests/test_mcv_rooting.py` 的 `TestScratchIsolation` 锁住这个不变量。
-
-顺带补的可观测性：`scripts/verify.py` 末行输出机器可读结论 `MCV-VERIFY result=... stages=...`，
-CI 把它写进**步骤名**——job logs 需要 admin 权限，没有它时也能从公开 API 读到红在哪一阶段、哪些用例。
-
-**续修（同一轮第三次 CI 红）**：`tests/scratch.py` 修完暂存根位置后，CI 上仍红一条
-`TestRooting.test_launcher_pins_code_root_and_data_root`，本机却不复现。日志显示 CI 的 `%TEMP%` 是
-`C://Users//RUNNER~1//AppData//Local//Temp`（8.3 短路径），`Path.resolve()`（以及产品代码 `write_launchers`）
-把它展开为 `C://Users//runneradmin//...`，而断言拿未解析的 `str(self.tmp)` 做子串比较。这是**测试路径未规范化**，
-不是产品逻辑错。修法：`tests/scratch.py` 的候选暂存根统一 `.resolve()` 成规范长路径；断言改用
-`self.tmp.resolve()`；新增 `test_launchers_use_canonical_data_root`（非规范根含 `alias/..` 也写成解析后路径）与
-`test_temp_root_is_canonical`（短路径/别名会让 `str(tempdir) != resolve()`）。本机用目录 junction 模拟别名复现，修复后全绿。
-
-**仍然未修**：`mcv/warden.py` 的 `git_changed_paths` 返回的是**相对 git 仓库根**的路径，
-而 `check_scope` 按**数据根**解释它；数据根落在 git 仓库内但不是仓库根时（如仓库子目录工作区）会误判 `path_denied`。
-已入档为教训，本轮未改。
+**仍然未修**：`mcv/warden.py` 的 `git_changed_paths` 返回的是**相对 git 仓库根**的路径，而 `check_scope` 按**数据根**解释；
+数据根落在 git 仓库内但不是仓库根时（如仓库子目录工作区）会误判 `path_denied`。已入档为教训，本轮未改。
 
 ## 10. 验收口径
 

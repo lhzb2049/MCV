@@ -107,14 +107,9 @@ python -m mcv --json --root <root> memory forget --id <evt-xxx>             # �
 
 ## 4. 与外部记忆源的边界
 
-| 外部方案 | MCV 的关系 |
-| :--- | :--- |
-| MisakaNet（社区失败记忆库，MCP） | **可选外部源**：装了它的宿主可以查；MCV 自带的是等价机制（本地、可离线、零依赖），两者不冲突 |
-| DSH `moss-collab` skill | **已过时**（指向旧仓库与已删除的 `moss` 工具），别照它跑 |
-| dsh-brain / deepseek-brain | 机制参考；MCV 取其「事件唯一真相 + 遗忘设计 + 动手前简报」三点，不引第三方依赖 |
-
-**不硬接线**：MCV 不写任何宿主的私有存储，也不在没有该能力时假装有。
-宿主侧记忆的交接约定见 `docs/CONVENTIONS.md` §3。
+- **MisakaNet**（社区失败记忆库，MCP）：**可选外部源**，装了它的宿主可以查；MCV 自带等价机制（本地、可离线、零依赖），两者不冲突。
+- **机制参考**（MisakaNet / dsh-brain-framework）：只借鉴「证据阶梯 + intake」与「事件唯一真相 + 遗忘设计 + 动手前简报」，不引第三方依赖。
+- **不硬接线**：MCV 不写任何宿主的私有存储，也不在没有该能力时假装有；宿主侧能力现状与交接约定见 `docs/CONVENTIONS.md` §3。
 
 ## 5. 零依赖与安全边界
 
